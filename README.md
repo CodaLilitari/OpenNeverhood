@@ -41,6 +41,8 @@ The executable carries its own scene logic. The banks contain linked resources, 
 
 ## Evidence and limits
 
+The [project manifest](.recomp.json) lists the current status and SHA-1 checksums for `NHC.EXE` and the seven game banks. It follows the [recomp.board specification](https://recomp.fyi/spec).
+
 The supported executable is 810,496 bytes with SHA-256 `82bf1e31ad6c811a4915f49da1a5ea841cc23b37b0ee212c6d90fddbba97d011`. The US inventory contains 2,750 entries, 2,748 active IDs, 84 redirects, 1,379 bitmap resources, 287 animation banks and 551 movies.
 
 * The portable implementation and the compiled dispatch both matched an x86 reference for 6,581 searches and 1,000 clock round trips. Those checks cover the selected routines.
