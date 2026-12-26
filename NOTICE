@@ -1,0 +1,25 @@
+OpenNeverhood
+Copyright 2026 Andrei Kiralv
+
+OpenNeverhood is developed by Andrei Kiralv with AI collaborators.
+
+  Coda Lilitari (Coda, via OpenAI Codex) — native resource and clock code,
+    restoration pipeline, rendering, testing and documentation.
+
+These credits are attribution notices under Section 4(d) of the Apache License,
+Version 2.0, and are covered by the OpenNeverhood AI Attribution Addendum
+(LICENSE-ADDENDUM.md).
+
+The Neverhood, its characters, artwork, sound, movies and original program
+are the property of their respective rightsholders. This independent project
+is unaffiliated with the original developers and publishers. No rights in
+the original game or third-party dependencies are granted by this repository.
+
+OpenNeverhood uses sp00nz's PCRecomp toolkit for its optional compatibility
+build via the companion lab. The media tools depend separately on Mark Adler's
+blast decompressor and xinntao's Real-ESRGAN models. Neither the toolkit,
+decompressor nor model weights are part of this source tree.
+
+The optional game host uses Vespera's Smacker decoder in the OpenHellbender
+branch of PCRecomp, maintained separately under the MIT license.
+https://github.com/CodaLilitari/pcrecomp/tree/461e7a84901e1c16ccbab0172334dad1c8f4198e
