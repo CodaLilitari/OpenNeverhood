@@ -10,8 +10,6 @@ import time
 import cv2
 import numpy as np
 
-from restoration import Restore
-
 PROFILE = "general-v3-0.4-2x-rgba-indexmix-v1"
 # A synthetic colour cube labels index boundaries during inference. It is never
 # displayed. An indexed replacement stores two original indices and a blend.
@@ -88,6 +86,39 @@ def enhance(model, colors, indices, opacity, dynamic):
     return np.dstack((frame, alpha))
 
 
+def verify_pixels(data, ids, opacity, dynamic):
+    """Check on-disk alpha, geometry and live palette references without a GPU."""
+    h, w = ids.shape
+    if dynamic:
+        if len(data) != 16*h*w:
+            raise ValueError("Wrong index texture length")
+        raw = np.frombuffer(data, np.uint8).reshape(2*h, 2*w, 4)
+        if np.any(raw[..., 2] > 128):
+            raise ValueError("Unexpected secondary weight")
+        extended = extend(ids, opacity)
+        if not np.array_equal(raw[::2, ::2, 0], extended):
+            raise ValueError("Source index was replaced")
+        centres = np.repeat(np.repeat(extended, 2, axis=0), 2, axis=1)
+        if not np.array_equal(centres, raw[..., 0]):
+            raise ValueError("Invalid subpixel source index")
+        yy, xx = np.arange(2*h), np.arange(2*w)
+        y1 = np.clip(yy//2 + 2*(yy % 2)-1, 0, h-1)
+        x1 = np.clip(xx//2 + 2*(xx % 2)-1, 0, w-1)
+        other = raw[..., 1]
+        valid = ((other == centres) | (other == extended[y1[:, None], xx//2])
+                 | (other == extended[(yy//2)[:, None], x1])
+                 | (other == extended[y1[:, None], x1]))
+        if not valid.all():
+            raise ValueError("Blended index is not adjacent")
+    else:
+        raw = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_UNCHANGED)
+        if raw is None or raw.shape != (h*2, w*2, 4) or raw.dtype != np.uint8:
+            raise ValueError("Unexpected PNG dimensions or type")
+    expected = cv2.resize(opacity, (2*w, 2*h), interpolation=cv2.INTER_LINEAR)
+    if not np.array_equal(raw[..., 3], expected):
+        raise ValueError("Opacity differs from the source mask")
+
+
 def render(args):
     root = args.source.resolve()
     if any((p / ".git").exists() for p in (root, *root.parents)):
@@ -127,12 +158,15 @@ def render(args):
                         or receipt["sha256"] != hashlib.sha256(data).hexdigest()
                         or receipt["w"] != 2*w or receipt["h"] != 2*h):
                     raise ValueError("Mismatched receipt " + key)
+                if args.check:
+                    verify_pixels(data, ids, mask, dynamic)
                 continue
             if args.check or path.exists():
                 raise ValueError("Missing receipt " + key)
             if seq % 100 == 1 and shutil.disk_usage(directory).free < 3 * 1024**3:
                 raise RuntimeError("Less than three GiB of free space")
             if model is None:
+                from restoration import Restore
                 model = Restore(args.weights, device=args.device)
             enhanced = enhance(model, colors, ids, mask, dynamic)
             if enhanced.shape != (2*h, 2*w, 4):

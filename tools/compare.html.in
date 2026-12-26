@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>OpenNeverhood • Original and HD</title>
+<style>
+:root{color-scheme:dark;--paper:#fff2de;--muted:#d1beb0;--line:#50433e;--pop:#ffc060;--dark:#1b1616;--split:43%}
+*{box-sizing:border-box}body{min-height:100vh;font:16px/1.5 system-ui,Segoe UI,sans-serif;margin:0;color:var(--paper);background:radial-gradient(ellipse at 50% -60%,#653b30 0%,transparent 69%),#171314}
+h1,p,figure{margin:0}main{margin:auto;max-width:1360px;padding:clamp(14px,3vw,36px)}
+header,nav,.tools,.label,.choices{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+header{justify-content:space-between;margin-bottom:20px}.logo{font:800 15px/1.3 system-ui;letter-spacing:.02em}
+.logo:before{content:"";display:inline-block;margin-right:10px;width:13px;height:13px;border:4px solid #f2926a;vertical-align:-4px;border-radius:45% 52% 47% 55%;transform:rotate(20deg)}
+section{display:grid;grid-template-columns:minmax(220px,285px) minmax(0,1fr);gap:clamp(15px,3vw,46px);align-items:start}
+aside{padding-top:5px}h1{font:600 clamp(26px,3vw,44px)/1.06 "Georgia",serif;letter-spacing:-.025em;margin:10px 0 14px}
+.small,.label{color:var(--muted);font-size:13px}.label{font:bold 11px/1.4 ui-monospace,Consolas,monospace;letter-spacing:.12em;text-transform:uppercase}
+aside p{color:var(--muted);font-size:15px}button{font:inherit;color:inherit;border:1px solid var(--line);border-radius:9px;background:#251f1d;cursor:pointer;padding:7px 14px}
+button:hover{border-color:var(--pop)}button:focus-visible,.pane:focus-within{outline:3px solid #ffdea6;outline-offset:4px}
+nav{margin:25px 0 20px;gap:7px}nav button{width:100%;display:flex;align-items:center;gap:15px;padding:13px 16px;text-align:left}
+button span{font:bold 12px/1.3 ui-monospace,Consolas,monospace;color:#dfaa88}
+nav button[aria-pressed="true"]{color:#231814;background:var(--pop);border-color:transparent;font-weight:650}
+nav button[aria-pressed="true"] span{color:#694327}
+.chip{border:1px solid var(--line);padding:5px 11px;border-radius:100px}
+figure{min-width:0;max-width:min(100%,max(420px,calc((100vh - 192px)*1.3334)));margin:auto;width:100%}
+.pane{position:relative;aspect-ratio:4/3;border-radius:10px;overflow:hidden;background:black;box-shadow:0 15px 40px #0c070865;touch-action:pan-y}
+.pane img{position:absolute;inset:0;width:100%;height:100%;display:block;user-select:none;-webkit-user-drag:none}
+#original{clip-path:inset(0 calc(100% - var(--split)) 0 0);image-rendering:pixelated}
+.divider{position:absolute;left:var(--split);width:2px;top:0;bottom:0;background:#fff5df;box-shadow:0 0 5px #0009;transform:translateX(-50%);pointer-events:none}
+.divider:after{content:"◂  ▸";white-space:pre;position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);font:bold 15px/34px system-ui,sans-serif;background:var(--paper);color:#33170c;box-shadow:0 2px 8px #22181166;text-align:center;width:34px;border-radius:100%}
+.pane b{position:absolute;font-size:11px;letter-spacing:.08em;top:12px;background:#151011df;padding:6px 9px;border-radius:5px;pointer-events:none}
+#lhs{left:12px}#rhs{right:12px;color:var(--pop)}
+input{margin:0;position:absolute;inset:0;opacity:0;appearance:none;width:100%;height:100%;cursor:ew-resize;touch-action:pan-y}
+.tools{justify-content:space-between;margin-top:14px}.tools button{font-size:13px;padding:5px 12px;border-radius:6px}
+.choices{gap:6px}figcaption{margin-top:12px}#caption{color:#ffe6be;font-size:14px}
+#proof{margin-top:5px;color:var(--muted);font:12px/1.45 ui-monospace,Consolas,monospace}
+hr{border:0;border-top:1px solid var(--line);margin:20px 0 12px}
+@media(max-width:850px){section{display:block}figure{max-width:100%}aside{padding:0}h1{font-size:32px;margin:6px 0 10px}nav{margin:15px 0 16px;display:grid;grid-template-columns:repeat(2,1fr);gap:6px}
+nav button{padding:9px;gap:9px;font-size:14px}.aside-note,.aside-note+hr,hr{display:none}.small{font-size:12px}}
+@media(max-width:455px){header .chip,nav button span{display:none}.tools{gap:8px}h1{font-size:28px}.pane b{top:7px;font-size:10px;padding:4px 6px}nav button{font-size:13px}}
+</style>
+</head>
+<body>
+<main>
+<header><div class="logo">OpenNeverhood</div><div class="small chip">US Windows edition &nbsp;·&nbsp; 1996</div></header>
+<section><aside>
+<div class="label">Original and HD</div>
+<h1>Look closer.</h1>
+<p>Drag across the image to compare the original pixels on the left with the restored artwork on the right.</p>
+<nav id="tabs" aria-label="Select a scene"></nav>
+<hr>
+<p class="aside-note small">Each pair comes from one frame of the running game. The original is enlarged with nearest-neighbor sampling. The player renders the HD view at twice the width and height.</p>
+</aside>
+<figure>
+<div class="pane" id="pane">
+<img id="hd" alt=""><img id="original" alt="">
+<div class="divider" id="bar"></div>
+<b id="lhs">ORIGINAL</b><b id="rhs">HD</b>
+<input type="range" id="split" aria-label="Original image width in percent" min="0" max="100" value="43">
+</div>
+<div class="tools">
+<div class="choices">
+<button data-split="100">Original</button><button data-split="50">Split</button><button data-split="0">HD</button></div>
+<span class="small">640 × 480 &nbsp; / &nbsp; 1280 × 960</span>
+</div>
+<figcaption aria-live="polite"><div id="caption"></div><div id="proof"></div></figcaption>
+</figure></section>
+</main>
+<script>
+const pairs=__DATA__;
+const $=id=>document.getElementById(id),slider=$('split');
+function adjust(n){
+  n=Math.round(Math.max(0,Math.min(100,n)));
+  slider.value=n;
+  $('pane').style.setProperty('--split',n+'%');
+  $('lhs').hidden=n<23; $('rhs').hidden=n>83; $('bar').hidden=n===0||n===100;
+  slider.setAttribute('aria-valuetext',n+' percent original, '+(100-n)+' percent HD');
+}
+function show(n){
+  const p=pairs[n];
+  document.querySelectorAll('nav button').forEach((b,i)=>b.setAttribute('aria-pressed',i===n?'true':'false'));
+  $('hd').src=p.hd; $('original').src=p.src;
+  $('hd').alt=p.name+' in HD'; $('original').alt=p.name+' in the original game';
+  $('caption').textContent=p.title; $('proof').textContent=p.info;
+}
+pairs.forEach((p,i)=>{
+  const b=document.createElement('button'),number=document.createElement('span');
+  number.textContent=String(i+1).padStart(2,'0');b.append(number,p.name);
+  b.addEventListener('click',()=>show(i));$('tabs').append(b);
+});
+slider.addEventListener('input',()=>adjust(+slider.value));
+function move(e){
+  const r=slider.getBoundingClientRect();
+  adjust(100*(e.clientX-r.left)/r.width);
+}
+slider.addEventListener('pointerdown',e=>{
+  if(e.button!==0)return;
+  e.preventDefault();slider.focus({preventScroll:true});slider.setPointerCapture(e.pointerId);move(e);
+});
+slider.addEventListener('pointermove',e=>{if(slider.hasPointerCapture(e.pointerId))move(e)});
+for(const b of document.querySelectorAll('[data-split]'))b.onclick=()=>adjust(+b.dataset.split);
+show(0);adjust(43);
+</script>
+</body></html>

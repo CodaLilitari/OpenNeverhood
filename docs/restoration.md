@@ -19,6 +19,7 @@ done
 src="$PWD/OpenNeverhood"
 core/onh_assets retail HD/graphics
 python "$src/tools/placements.py" HD/graphics
+python "$src/tools/placements.py" HD/graphics --vertical
 python "$src/tools/graphics.py" HD/graphics models --only I-4086520E
 python "$src/tools/movies.py" retail models HD/movies --only 04180001
 ```
@@ -35,13 +36,43 @@ python "$src/tools/movies.py" retail models HD/movies --check
 native/OpenNeverhood retail user HD
 ```
 
-Use a fresh export folder for `onh_assets` and only generate the placement index once. Both model scripts resume completed work after checking source and output digests. For a partial output or changed profile they stop, preserving the previous data. Use a new location for a different profile. The `--check` commands compare existing media to their source and receipts without new inference.
+Use a fresh export folder for `onh_assets` and generate each placement index once, in the order shown. Both model scripts resume completed work after checking source and output digests. For a partial output or changed profile they stop, preserving the previous data. Use a new location for a different profile. The `--check` commands compare existing media to their source and receipts without new inference. The graphics check also decodes each PNG, checks opacity against the original mask and verifies that dynamic texture samples refer to neighbouring source indices.
 
 ## What the player reads
 
 * The graphics export keeps sprite offsets, frame durations, events, raw indices and coverage. The model runs at 4×, then the graphics path area-averages to 2×. Nearest opaque colours extend behind transparency during inference. Coverage comes from the source mask. A PNG's hidden RGB values are irrelevant to its silhouette.
 * Some images borrow a scene palette. For those, an artificial label palette estimates edge weights only. Each `.idx` sample is four bytes containing the original palette index, an adjacent index, an 8-bit blend weight up to 128, and alpha. The actual colours come from the running game. The artificial label colours are never displayed.
-* `placements.bin` indexes high-variation eight-pixel spans in active images. The renderer checks the position, orientation, sampled pixels and final pixel index against the original frame. It leaves unmatched or occluded pixels intact. Low-detail art, overlays, some effects and very small images can retain the original resolution. This is a heuristic. The number of files generated is not a count of verified replacements on screen.
-* Each video is a 4× MJPEG AVI with 4:4:4 sampling and quality 95. The two general models are blended at 40% general and 60% weak-denoise weights. The original cadence and decoded audio are preserved. Creation checks frame counts, dimensions, time base, stream counts and decoded PCM hashes. In the game, the original decoder provides timing, sound and frame identity. The presenter seeks to the corresponding JPEG and uses matching source pixels to retain overlays. Missing files fall back to the original stream.
+* `placements.bin` indexes high-variation eight-pixel spans in active images. The optional `vertical.bin` adds narrow images that have no horizontal match. The reference export has 7,669 images in the horizontal index and another 227 in the vertical index. Of the 296 other images, 20 are inactive resources and 276 have no suitable marker. The model still processes those images for inspection. The renderer checks the position, orientation, sampled pixels and final pixel index against the original frame. It ranks competing poses by visible agreement and checks the background before blending a cutout edge. Near placeholder green or magenta colours it defers to the live palette. It leaves unmatched or occluded pixels intact. Low-detail art, overlays, some effects and very small images can retain the original resolution. This is a heuristic. The number of files generated is not a count of verified replacements on screen.
+* Each video is a 4× MJPEG AVI with 4:4:4 sampling and quality 95. The two general models are blended at 40% general and 60% weak-denoise weights. The original cadence and decoded audio are preserved. Creation checks frame counts, dimensions, time base, stream counts and decoded PCM hashes. In the game, the original decoder provides timing, sound and frame identity. The presenter seeks to the corresponding JPEG and uses matching source pixels to retain overlays. Large clips can span multiple OpenDML forms within the same AVI. Missing files fall back to the original stream.
 
 Restoration estimates details. It cannot establish what was present before the original capture and compression. Use the original presentation to compare text, clay surfaces, colour changes and motion.
+
+
+## Optional room colours
+
+An image without its own palette can be rendered a second time using the colours of a full-screen background it actually shared. Record an HD run with `ONH_TRACE=1`, or use the logs from [the round-trip test](testing.md). Run these commands after quitting the player.
+
+```sh
+python "$src/tools/room_colors.py" HD/graphics models check-run/wake.log check-run/load.log
+python "$src/tools/room_colors.py" HD/graphics models check-run/wake.log check-run/load.log --check
+```
+
+A pair needs at least two matching presentations. The tool writes a separate PNG and receipt to `HD/graphics/rooms/<background>/`. It keeps the regular `.idx` file. During play the PNG is eligible only under that background and only while every occupied palette slot agrees within four levels per colour channel. Fades and colour cycling can cause an immediate return to the live texture. Look for `[hd-color]` entries in a new trace to confirm use. The number of variants depends on the rooms and poses actually seen.
+
+## Watch and compare locally
+
+Use a fresh output path for each command. To open films in a player such as VLC, verify the pack with `movies.py --check` first, then run the catalogue tool.
+
+```sh
+python "$src/tools/catalog.py" HD Movies
+python "$src/tools/gallery.py" HD/graphics Artwork.html
+python "$src/tools/compare.py" Compare.html \
+  --scene check-run/wake "First room" "Compare the outline against the clay." "Presentation 575" \
+  --scene check-run/load "Five rings" "Compare the hanging rings and the shadow." "Presentation 844"
+```
+
+`Movies/all.xspf` is in bank and byte-offset order. The game chooses the actual narrative order. `longer.xspf` selects clips lasting at least 20 seconds. There is also one playlist per bank and a tab-separated inventory. Regenerate the catalogue in a fresh directory if the absolute paths change. Some films reveal story events.
+
+`Artwork.html` browses the fixed-colour PNGs and the optional room variants. It loads only the selected item and its neighbours from disk. Search by ID or step through frames with the arrow keys. The checkerboard makes alpha edges easier to inspect. Images which still need the game palette have no standalone RGB rendering. Keep the page in its original location relative to the graphics folder.
+
+`Compare.html` is self-contained. Each scene takes the path stem of an original and HD PPM pair, a tab label, a caption and a detail line. In the example, `wake-source.ppm` and `wake.ppm` came from a single presentation. The tool packages the exact RGB pixels as PNGs. Drag the divider, use the arrow keys or choose a full view. The page contains private game images and the playlists contain local paths. Keep both outside Git.

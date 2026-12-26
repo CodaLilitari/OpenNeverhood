@@ -37,26 +37,45 @@ def spans(idx, coverage):
     return found
 
 
-def build(root):
+def placed(path):
+    result = set()
+    with path.open("rb") as f:
+        if f.read(8) != b"ONHP\x01\0\0\0":
+            raise ValueError("Unexpected placement file")
+        while header := f.read(16):
+            _, _, _, _, length, markers = struct.unpack("<HHQHBB", header)
+            name = f.read(length).decode("ascii")
+            if (len(name) != length or length > 64 or markers > 32
+                    or len(f.read(12*markers)) != 12*markers):
+                raise ValueError("Bad placement record")
+            result.add(name)
+    return result
+
+
+def build(root, vertical=False):
     if any((p / ".git").exists() for p in (root, *root.parents)):
         raise ValueError("Keep placement data outside Git")
-    dest = root / "placements.bin"
+    skip = placed(root / "placements.bin") if vertical else set()
+    dest = root / ("vertical.bin" if vertical else "placements.bin")
     if dest.exists():
         raise FileExistsError(dest)
-    tmp = root / "placements.partial"
+    tmp = dest.with_suffix(".partial")
     count = samples = 0
     with (root / "raster.tsv").open(encoding="ascii") as meta, \
             (root / "raster.bin").open("rb") as stream, tmp.open("xb") as out:
-        out.write(b"ONHP\x01\x00\x00\x00")
+        out.write((b"ONHV" if vertical else b"ONHP") + struct.pack("<I", 1))
         for r in csv.DictReader(meta, delimiter="\t"):
             w, h, p, pos = [int(r[k]) for k in ("w", "h", "palette", "data")]
-            if not (w and h and int(r["active"])):
+            if not (w and h and int(r["active"])) or r["name"] in skip:
                 continue
             if not 0 < w <= 2048 or not 0 < h <= 1024 or p not in (0, 1024):
                 raise ValueError("Unexpected frame metadata")
             stream.seek(pos + p)
             img = np.frombuffer(stream.read(2*w*h), np.uint8).reshape(2, h, w)
-            markers = spans(*img)
+            if vertical:
+                markers = [(y, x, tag) for x, y, tag in spans(img[0].T, img[1].T)]
+            else:
+                markers = spans(*img)
             if not markers:
                 continue
             key = r["name"].encode("ascii")
@@ -75,4 +94,6 @@ def build(root):
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("source", type=Path)
-    build(p.parse_args().source.resolve())
+    p.add_argument("--vertical", action="store_true", help="Add a second index for narrow artwork")
+    args = p.parse_args()
+    build(args.source.resolve(), args.vertical)

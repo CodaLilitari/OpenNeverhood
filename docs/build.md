@@ -71,7 +71,7 @@ native/lab/verify_calls private/cases.txt
 native/OpenNeverhood retail user
 ```
 
-For a headless run set `SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy NH_HEADLESS=1 NH_FRAMES=575 NH_INPUT="$lab/tests/wake.txt" NH_CAPTURE="$PWD/test.ppm" ONH_TRACE=1` in the environment of `native/OpenNeverhood retail user HD`. Use a fresh capture path. Input is indexed by presentations. The game still uses its own timer, so the last pose can vary. A line beginning with `[hd]` shows an actual replacement. A prepared movie or an indexed texture alone does not establish that it appeared.
+For a headless run set `SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy NH_HEADLESS=1 NH_FRAMES=575 NH_INPUT="$lab/tests/wake.txt" NH_CAPTURE="$PWD/test.ppm" ONH_TRACE=1` in the environment of `native/OpenNeverhood retail user HD`. Use a fresh capture path. Set `NH_CAPTURE_SOURCE` to a second fresh PPM filename to capture the original pixels alongside the HD output, and set `NH_AUDIO_STATS=1` to check the mixer. Input is indexed by presentations. The game still uses its own timer, so the last pose can vary. A line beginning with `[hd]` shows an actual replacement. A prepared movie or an indexed texture alone does not establish that it appeared.
 
 ## Windows x64 player from Linux or WSL
 
@@ -82,7 +82,8 @@ cmake -S "$src" -B win "${options[@]}" \
   -DCMAKE_TOOLCHAIN_FILE="$lab/cmake/mingw64.cmake" \
   -DSDL_PREFIX="$PWD/mingw64" \
   -DCMAKE_C_FLAGS="-O1 -fwrapv -fno-strict-aliasing"
-cmake --build win --target OpenNeverhood verify_calls onh_parity onh_assets --parallel 1
+cmake --build win --target OpenNeverhood verify_calls onh_parity onh_assets \
+  onh_verify_hd onh_compositor onh_archive_test --parallel 1
 mkdir -p play
 cp win/OpenNeverhood.exe mingw64/bin/SDL2{,_ttf,_image}.dll play/
 cp "$(x86_64-w64-mingw32-gcc-posix -print-file-name=libwinpthread-1.dll)" play/
@@ -95,4 +96,4 @@ play\OpenNeverhood.exe retail user
 play\OpenNeverhood.exe retail user HD
 ```
 
-Choose one mode at a time. The optional HD pack is read locally. There is no download service or bundled game content.
+See [player validation](testing.md) for local tests and [restoration](restoration.md) to generate optional media. Choose one mode at a time. The optional HD pack is read locally. There is no download service or bundled game content.
