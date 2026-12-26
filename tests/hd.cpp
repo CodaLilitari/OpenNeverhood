@@ -36,11 +36,20 @@ static void layout(Clip &clip, int x0, int y0, int scale) {
     buffer[240*pitch+320]=255;
     clip.queue(0, indices.data());
     View view{buffer.data(),pitch,W,H,output.data(),palette.data()};
-    require(clip.draw(view), "No match for "+clip.key);
+    const bool inset = x0>0 || y0>0 || x0+clip.w*scale<W || y0+clip.h*scale<H;
+    unsigned prepared = 0;
+    auto underlay = [&](bool needs_scene) {
+        require(needs_scene==inset, "Wrong movie underlay "+clip.key);
+        ++prepared;
+        std::fill(output.begin(),output.end(),needs_scene ? 0x123456u : 0u);
+    };
+    require(clip.draw(view,underlay) && prepared==1, "No match for "+clip.key);
     require(clip.last_x==x0 && clip.last_y==y0 && clip.last_scale==scale,
             "Wrong movie rectangle "+clip.key);
-    require(view.row(480)[640]==0 && view.row(481)[641]==0 &&
-            view.row(482)[642]!=0, "Overlay changed "+clip.key);
+    U32 behind = inset ? 0x123456u : 0u;
+    require(view.row(480)[640]==behind && view.row(481)[641]==behind &&
+            view.row(482)[642]!=behind, "Overlay changed "+clip.key);
+    if (x0>0 || y0>0) require(output[0]==behind, "Lost console border "+clip.key);
     int sourceX = (321-x0)*(4/scale);
     int sourceY = (241-y0)*(4/scale);
     require(view.row(482)[642]==clip.high.pixels[sourceY*clip.high.w+sourceX],

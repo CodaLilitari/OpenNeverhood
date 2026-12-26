@@ -17,10 +17,52 @@
 #include <bcrypt.h>
 #else
 #include <openssl/evp.h>
+#include <fcntl.h>
+#include <sys/file.h>
+#include <unistd.h>
 #endif
 
 namespace fs = std::filesystem;
-extern "C" void onh_counters(void);
+extern "C" {
+#include "seek.h"
+void onh_counters(void);
+}
+
+// Hold an OS lock for the life of a player instance. The empty file can
+// outlive a crash. Its presence alone never prevents a future startup.
+class ProfileLock {
+#ifdef _WIN32
+    HANDLE file = INVALID_HANDLE_VALUE;
+#else
+    int file = -1;
+#endif
+public:
+    explicit ProfileLock(const fs::path &profile) {
+        auto path = profile / ".onh.lock";
+#ifdef _WIN32
+        file = CreateFileW(path.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr,
+                           OPEN_ALWAYS, FILE_ATTRIBUTE_HIDDEN, nullptr);
+        if (file != INVALID_HANDLE_VALUE) return;
+#else
+        file = open(path.c_str(), O_CREAT | O_RDWR | O_CLOEXEC, 0600);
+        if (file >= 0) {
+            if (flock(file, LOCK_EX | LOCK_NB) == 0) return;
+            close(file);
+        }
+#endif
+        throw std::runtime_error("User folder is in use or cannot be written. "
+                                 "Close other players or choose a different user folder.");
+    }
+    ProfileLock(const ProfileLock &) = delete;
+    ProfileLock &operator=(const ProfileLock &) = delete;
+    ~ProfileLock() {
+#ifdef _WIN32
+        CloseHandle(file);
+#else
+        close(file);
+#endif
+    }
+};
 
 static bool matches(const fs::path &p) {
     if (fs::file_size(p) != 810496) return false;
@@ -50,6 +92,7 @@ static bool matches(const fs::path &p) {
 
 static void finish() {
     onh_counters();
+    onh_report_seeks();
     report_presenter();
 }
 
@@ -61,13 +104,15 @@ int main(int argc, char **argv) try {
     }
     auto dir = fs::canonical(argv[1]);
     if (!matches(dir / "NHC.EXE")) throw std::runtime_error("Expected the September 1996 US executable");
-    auto user = fs::weakly_canonical(argv[2]);
+    const auto pack = argc == 4 ? fs::canonical(argv[3]) : fs::path{};
+    if (!argv[2][0]) throw std::runtime_error("Missing user folder");
+    auto user = fs::weakly_canonical(fs::absolute(argv[2]));
     for (fs::path path = user; ; path = path.parent_path()) {
-        if (path == dir || fs::exists(path / ".git"))
-            throw std::runtime_error("Choose a separate user folder outside the game and Git");
+        if ((fs::exists(path) && (fs::equivalent(path, dir) ||
+             (!pack.empty() && fs::equivalent(path, pack)))) || fs::exists(path / ".git"))
+            throw std::runtime_error("Choose a user folder outside the game, HD pack and Git");
         if (path == path.root_path()) break;
     }
-    fs::create_directories(user);
     onh::Archive game;
     game.load_game(dir);
     if (game.unique() != 2748 || game.entries().size() != 2750)
@@ -75,7 +120,9 @@ int main(int argc, char **argv) try {
     for (const auto &e : game.entries()) if (e.mode == 101) (void)game.resolve(e.id);
     std::cerr << "[OpenNeverhood] US image verified, " << game.unique() << " active resources\n";
     static NhPresenter presenter{"OpenNeverhood", nullptr, nullptr, nullptr, finish};
-    if (argc == 4) init_presenter(presenter, fs::canonical(argv[3]), game);
+    if (argc == 4) init_presenter(presenter, pack, game);
+    fs::create_directories(user);
+    ProfileLock lock(user);
     return nh_main(argc, argv, &presenter);
 } catch (const std::exception &e) {
     std::cerr << "OpenNeverhood: " << e.what() << '\n';

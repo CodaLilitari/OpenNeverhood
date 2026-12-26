@@ -159,6 +159,7 @@ struct Clip {
     std::string key;
     int w{}, h{}, decoded{-1};
     Picture high;
+    bool bad_packet{};
     void queue(unsigned index, const Byte *indices) {
         if (history.size() == 3) history.pop_front();
         history.push_back({index, std::vector<Byte>(indices, indices + w*h)});
@@ -166,7 +167,7 @@ struct Clip {
 
     int last_x{}, last_y{}, last_scale{};
 
-    bool draw(const View &v) {
+    template<class Prepare> bool draw(const View &v, Prepare prepare) {
         if (!film) return false;
         double best = 0.0;
         const Plane *choice = nullptr;
@@ -232,9 +233,16 @@ struct Clip {
         if (!choice || best < 0.80) return false;
         last_scale=factor; last_x=ox; last_y=oy;
         if (decoded != int(choice->index)) {
-            if (!film->frame(choice->index, w*4, h*4, high)) return false;
+            if (!film->frame(choice->index, w*4, h*4, high)) {
+                bad_packet = true;
+                film.reset();
+                return false;
+            }
             decoded = int(choice->index);
         }
+        // Wait for a confirmed match and a decoded packet before painting
+        // anything. A small inset has a separate interactive background.
+        prepare(ox>0 || oy>0 || ox+w*factor<v.w || oy+h*factor<v.h);
         for (int y=std::max(0,-oy); y<std::min(h*factor,v.h-oy); ++y)
           for (int x=std::max(0,-ox); x<std::min(w*factor,v.w-ox); ++x) {
             if (v.at(x+ox,y+oy) != choice->ids[(y/factor)*w+x/factor]) continue;

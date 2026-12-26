@@ -1,8 +1,10 @@
 # OpenNeverhood
 
-An experimental Windows and Linux port for owners of the September 1996 US Windows edition of *The Neverhood*. The game still runs its own puzzles, animation state and scene scripts. OpenNeverhood couples that code to a portable resource reader, a native implementation of the resource search and frame clock, and an optional HD renderer.
+A Windows and Linux port for owners of the September 1996 US Windows edition of *The Neverhood*. The original program runs its puzzles, animations and scene scripts. OpenNeverhood adds a native resource reader, timing and playback fixes, portable saves and an optional HD renderer.
 
-The [PCRecomp lab](https://github.com/CodaLilitari/neverhood-pcrecomp-lab) builds the original program locally from your disc using [sp00nznet's toolkit](https://github.com/sp00nznet/pcrecomp). OpenNeverhood uses that baseline for code that has not yet been ported. Three native functions currently replace translated entries. This is an early hybrid port. A complete independent engine and end-to-end game compatibility remain open work.
+**Playable through both endings on the tested route.** An automated Windows playthrough started with an empty profile, collected all 20 discs, opened the final door and followed both choices through the credits. See [the validation notes](docs/testing.md) for the test conditions and limits.
+
+The [PCRecomp lab](https://github.com/CodaLilitari/neverhood-pcrecomp-lab) builds the original program locally from your disc using [sp00nznet's toolkit](https://github.com/sp00nznet/pcrecomp). OpenNeverhood is a hybrid port. Four native functions replace translated entries, and a fifth supplies a missing callback for riding a platform. The rest of the game still depends on the local translation.
 
 **Bring your own copy.** Apart from the screenshots below, this repository contains no game imagery. You supply the original executable and banks. The translated code, playable build, movies, audio, HD pack and model weights stay local. This project is unaffiliated with the original developers and publishers.
 
@@ -22,10 +24,12 @@ The [gameplay replay](docs/testing.md) captured the approach to the lever and a 
 
 1. [Build and test the core](docs/build.md#core-and-native-media-reader) without game data, or run [the companion lab](https://github.com/CodaLilitari/neverhood-pcrecomp-lab#reproduce) first to prepare the private game files.
 2. [Build the player](docs/build.md) with the lab, decoder and SDL dependencies. Keep all generated files outside the source checkouts.
-3. Run `OpenNeverhood GAME_DIRECTORY USER_DIRECTORY`. The first directory contains `NHC.EXE` and seven `.BLB` banks. Use a separate writable directory for player state.
+3. Run `OpenNeverhood GAME_DIRECTORY USER_DIRECTORY`. The first directory contains `NHC.EXE` and seven `.BLB` banks. Use a separate writable directory for [player state](docs/build.md#saves).
 4. Optionally [make your own HD pack](docs/restoration.md) and append its folder as a third argument. The original game files stay in place. Omit the third argument to return to the original presentation. The same tools can make a [local art gallery, movie playlists and a comparison slider](docs/restoration.md#watch-and-compare-locally).
 
 Use the mouse for movement and interactions. Space advances skippable opening sequences. Escape opens the options menu. Press F11 or Alt+Enter to toggle fullscreen. F12 changes the scaling mode. The game keeps its original 640 × 480 coordinates in both display modes.
+
+The optional [test player and MCP server](docs/playtesting.md) can send inputs, compare original and HD views, measure mixer activity and resume from copies of saved games. They run separately from the normal player.
 
 ## How it works
 
@@ -34,7 +38,9 @@ The executable carries its own scene logic. The banks contain linked resources, 
 | Component | Current scope |
 | --- | --- |
 | [Core](src/core.c) | Little-endian sorted-prefix search with an unsorted tail, and integer rate/period conversion |
-| [Dispatch integration](src/routines.c) | Three entry points, retaining the translated bodies for internal alias entry |
+| [Dispatch integration](src/routines.c) | Resource search, frame timing, two kinds of finite worker jobs and a platform callback |
+| [Save files](src/savefile.c) | Large slot records, consistent menu order across restarts and replacement only after a successful write |
+| [Movie seeking](src/seek.c) | A bounded cache of indexed frames and palettes for puzzles that repeatedly seek within a movie |
 | [Media](src/assets.cpp) | Read all seven US banks, follow aliases, decode DCL and sparse runs, export animation events, timing and coverage |
 | [Restoration](docs/restoration.md) | Owner-local Real-ESRGAN, 2× artwork, 4× movies, original frame cadence and verified PCM |
 | [Presenter](src/presenter.cpp) | 1280 × 960 output, original hit testing, live palettes, per-frame movie matching and fallback to original pixels |
@@ -47,8 +53,8 @@ The supported executable is 810,496 bytes with SHA-256 `82bf1e31ad6c811a4915f49d
 
 * The portable implementation and the compiled dispatch both matched an x86 reference for 6,581 searches and 1,000 clock round trips. Those checks cover the selected routines.
 * A local export yielded 8,192 nonempty graphics. The optional movie pipeline produced 55,273 frames across 551 clips. All 103 sound-bearing clips passed a decoded audio hash comparison. Coverage of generated files differs from coverage during play.
-* The Windows x64 player bound all 129 imports. A headless run rendered the opening movie and the first room, then accepted clicks to wake the character and walk toward the lever. The lever and doorway led to the five-ring room. A save made in original mode opened in a new Windows process with HD enabled, and the Linux build loaded the same save. See [runtime checks](docs/testing.md) and [how to compare the two views](docs/restoration.md#watch-and-compare-locally).
-* The renderer infers placements from the original view. Similar poses can share markers. Unrecognized graphics, heavily clipped sprites, overlays and palette effects may stay at original resolution. The first two rooms and one save slot are a limited sample. Later puzzles, long saves and the endings are unverified.
+* The Windows x64 player bound all 129 imports. The [playtest route](docs/testing.md) spans nine fresh processes with 150 source-image checks, 20 saved slots and two branches from the same final save. The test player uses a synthetic clock. Separate real-time checks exercise the regular executable.
+* The renderer infers placements from the original view. Similar poses can share markers. Unrecognized graphics, heavily clipped sprites, overlays and palette effects may stay at original resolution. A successful route cannot rule out problems in other puzzle states, timings or hardware configurations. [Compare both views locally](docs/restoration.md#watch-and-compare-locally).
 
 For the original baseline's static coverage and unresolved translation cases, see [the lab's measurements](https://github.com/CodaLilitari/neverhood-pcrecomp-lab#reference-run). Contributions should include a small reproducible test or an owner-local validation procedure. Please keep retail bytes, generated game code and captures out of issues and pull requests.
 

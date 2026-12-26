@@ -19,7 +19,7 @@
     ]
   },
   "project": "OpenNeverhood",
-  "status": "in-progress",
+  "status": "playable",
   "targets": ["Windows", "Linux"],
   "toolchain": "pcrecomp",
   "approach": "PCRecomp translates the original Windows executable. OpenNeverhood replaces routines with native C and adds a C++ resource reader and optional HD renderer.",
@@ -29,5 +29,5 @@
     { "label": "Gameplay tests", "url": "https://github.com/CodaLilitari/OpenNeverhood/blob/main/docs/testing.md" },
     { "label": "Original-resolution baseline", "url": "https://github.com/CodaLilitari/neverhood-pcrecomp-lab" }
   ],
-  "notes": "Build locally from your own US Windows CD. The main SHA-1 identifies NHC.EXE. The seven BLB files supply the game data. Tests cover the opening, the first two rooms and a save made in original mode and loaded in HD. A full playthrough remains unverified."
+  "notes": "Build locally from your own US Windows CD. The main SHA-1 identifies NHC.EXE. The seven BLB files supply the game data. A Windows playtest from an empty profile reached both endings and returned to Options after the credits. The automated route uses a test clock and 20 save slots. Other routes and hardware remain less tested."
 }

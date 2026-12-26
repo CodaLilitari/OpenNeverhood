@@ -44,6 +44,12 @@ CMakeFiles/
 *.smk
 *.SMK
 *.sav
+saves.ini
+saves.ini.*.tmp
+.onh.lock
+save-*.ini
+session-*/
+results.jsonl
 *.pcm
 *.wav
 *.mp3

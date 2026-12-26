@@ -9,18 +9,23 @@ import hashlib
 import json
 from pathlib import Path
 
-import cv2
-import numpy as np
-
-from graphics import enhance, load_rows, read_data, verify_pixels
-
 PROFILE = "general-v3-0.4-room-rgba-v1"
 
 
 def observations(logs, rows):
     pairs = Counter()
     for path in logs:
-        frame, bg, layers = None, None, set()
+        frame, bg = None, None
+        backgrounds, layers = set(), set()
+
+        def record():
+            # Current traces name the selected backdrop when the game's
+            # colours agree. An older trace has no palette observations.
+            for layer, room in layers:
+                room = bg if room is None else room
+                if room in backgrounds:
+                    pairs[room, layer] += 1
+
         with path.open("r", encoding="utf-8", errors="replace") as stream:
             for line in stream:
                 if not line.startswith("[hd] "):
@@ -30,23 +35,29 @@ def observations(logs, rows):
                     continue
                 number, key, pos = fields[1:4]
                 if number != frame:
-                    if bg:
-                        pairs.update((bg, layer) for layer in layers)
-                    frame, bg, layers = number, None, set()
+                    record()
+                    backgrounds.clear()
+                    layers.clear()
+                    frame, bg = number, None
                 row = rows.get(key)
                 if not row or not row["active"]:
                     continue
                 if row["palette"] == 0:
-                    layers.add(key)
+                    palette = next((f[8:] for f in fields[4:] if f.startswith("palette=")), None)
+                    if palette != "-":
+                        layers.add((key, palette))
                 elif ((row["w"], row["h"], pos) == (640, 480, "0,0")
                       and "mirrored" not in fields):
                     bg = key
-        if bg:
-            pairs.update((bg, layer) for layer in layers)
+                    backgrounds.add(key)
+        record()
     return sorted(pair for pair, count in pairs.items() if count >= 2)
 
 
 def run(args):
+    import cv2
+    from graphics import enhance, load_rows, read_data, verify_pixels
+
     root = args.graphics.resolve()
     if any((p / ".git").exists() for p in (root, *root.parents)):
         raise ValueError("Keep artwork outside Git")

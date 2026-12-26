@@ -1,4 +1,5 @@
 """Make a tiny synthetic HD pack in a fresh directory and exercise the player."""
+import os
 from pathlib import Path
 import struct
 import subprocess
@@ -24,6 +25,10 @@ def marker(width, height, offset, palette, name, samples):
 
 
 def fixture(root):
+    # Legal packet boundaries, deliberately invalid MJPEG payload.
+    movi = b"movi00dc" + struct.pack("<I", 4) + b"oops"
+    form = b"AVI LIST" + struct.pack("<I", len(movi)) + movi
+    (root / "incomplete.avi").write_bytes(b"RIFF" + struct.pack("<I", len(form)) + form)
     art = root / "graphics"
     base = art / "2x"
     room = art / "rooms" / "I-B"
@@ -31,19 +36,53 @@ def fixture(root):
     room.mkdir(parents=True)
     palette = b"".join(bytes((20 + i % 180, 50, 100, 0)) for i in range(256))
     bg = bytes(1 + i % 61 for i in range(16*16))
-    sprite = bytes(range(70, 100))
+    sprite = bytearray(range(70, 100))
+    sprite[22] = 0
     backdrop = palette + bg + b"\xff"*len(bg)
-    (art / "raster.bin").write_bytes(backdrop + sprite + b"\xff"*len(sprite))
+    # This animation carries room pixels around its moving part. Its first
+    # row can identify the room even with the actual animation absent.
+    partial = bg[226:234] + bg[242:246] + bytes([111]) + bg[247:250]
+    packed = backdrop + sprite + b"\xff"*len(sprite)
+    (art / "raster.bin").write_bytes(packed + palette + partial + b"\xff"*len(partial))
     (art / "placements.bin").write_bytes(b"ONHP\x01\0\0\0" +
-                                       marker(16, 16, 0, 1024, b"I-B", bg[:8]))
+                                       marker(16, 16, 0, 1024, b"I-B", bg[:8]) +
+                                       marker(8, 2, len(packed), 1024, b"S-A", partial[:8]))
+    png(base / "S-A.png", 16, 4, lambda x, y: (195, 35, 45, 255))
     # Three pixels wide. Horizontal spans cannot identify this sprite.
     (art / "vertical.bin").write_bytes(b"ONHV\x01\0\0\0" +
                                      marker(3, 10, len(backdrop), 0, b"I-C", sprite[:24:3]))
     png(base / "I-B.png", 32, 32, lambda x, y: (32, 70, 44, 255))
     png(room / "I-C.png", 6, 20, lambda x, y: (175+x, 130+y, 122, 255))
     (base / "I-C.idx").write_bytes(b"".join(
-        bytes((v, v, 0, 255)) for y in range(20) for x in range(6)
+        bytes((v, sprite[(y//2)*3+1], 128, 255)) if x==1 and y in (12, 14)
+        else bytes((v, v, 0, 255)) for y in range(20) for x in range(6)
         for v in [sprite[(y//2)*3 + x//2]]))
+
+
+def palettes(root, log):
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+    from room_colors import observations
+
+    if " palette=I-B" not in log or " palette=-" not in log:
+        raise RuntimeError("Missing palette match or mismatch in placement log")
+    # The generator accepts only 640x480 room names. Exercise the trace
+    # reader independently of the small pixel fixture above.
+    room = dict(active=True, palette=1024, w=640, h=480)
+    layer = dict(active=True, palette=0)
+    rows = {"I-B": room, "I-D": room, "I-C": layer, "I-E": layer}
+    path = root / "trace.log"
+    path.write_text(
+        "[hd] 1 I-B 0,0\n[hd] 1 I-C 2,5 palette=I-B\n[hd] 1 I-C 3,3 palette=I-B\n"
+        "[hd] 2 I-B 0,0\n[hd] 2 I-C 0,0 palette=-\n"
+        "[hd] 3 I-B 0,0\n[hd] 3 I-C 3,3 palette=I-D\n"
+        "[hd] 4 I-D 0,0\n[hd] 4 I-E 4,0 mirrored\n"
+        "[hd] 5 I-D 0,0\n[hd] 5 I-E 4,0\n", encoding="utf-8")
+    if observations([path], rows) != [("I-D", "I-E")]:
+        raise RuntimeError("Wrong palette, duplicate pose or legacy log handling")
+    with path.open("a", encoding="utf-8") as stream:
+        stream.write("[hd] 6 I-B 0,0\n[hd] 6 I-D 0,0\n[hd] 6 I-C 3,3 mirrored palette=I-B\n")
+    if observations([path], rows) != [("I-B", "I-C"), ("I-D", "I-E")]:
+        raise RuntimeError("Ignored a confirmed room or lost the last frame")
 
 
 if __name__ == "__main__":
@@ -52,4 +91,10 @@ if __name__ == "__main__":
         raise ValueError("Use an external test directory")
     with tempfile.TemporaryDirectory(dir=dest) as tmp:
         fixture(Path(tmp))
-        subprocess.run([Path(sys.argv[1]).resolve(strict=True), tmp], check=True, timeout=30)
+        child = subprocess.run([Path(sys.argv[1]).resolve(strict=True), tmp], timeout=30,
+                               env=dict(os.environ, ONH_TRACE="1"), stderr=subprocess.PIPE,
+                               encoding="utf-8", errors="replace")
+        if child.returncode:
+            sys.stderr.write(child.stderr)
+            child.check_returncode()
+        palettes(Path(tmp), child.stderr)

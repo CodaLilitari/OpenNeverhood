@@ -57,7 +57,7 @@ python "$src/tools/room_colors.py" HD/graphics models check-run/wake.log check-r
 python "$src/tools/room_colors.py" HD/graphics models check-run/wake.log check-run/load.log --check
 ```
 
-A pair needs at least two matching presentations. The tool writes a separate PNG and receipt to `HD/graphics/rooms/<background>/`. It keeps the regular `.idx` file. During play the PNG is eligible only under that background and only while every occupied palette slot agrees within four levels per colour channel. Fades and colour cycling can cause an immediate return to the live texture. Look for `[hd-color]` entries in a new trace to confirm use. The number of variants depends on the rooms and poses actually seen.
+A pair needs at least two matching presentations. Current traces record `palette=<background>` on a texture that matches the active colours, and `palette=-` when it cannot use a room variant. The generator skips mismatches. Older traces without these fields use shared screen time alone. The tool writes a separate PNG and receipt to `HD/graphics/rooms/<background>/`. It keeps the regular `.idx` file. During play the PNG is eligible only under that background and only while every occupied palette slot agrees within four levels per colour channel. Fades and colour cycling can cause an immediate return to the live texture. Look for `[hd-color]` entries in a new trace to confirm use. The number of variants depends on the rooms and poses actually seen.
 
 ## Watch and compare locally
 
@@ -75,4 +75,6 @@ python "$src/tools/compare.py" Compare.html \
 
 `Artwork.html` browses the fixed-colour PNGs and the optional room variants. It loads only the selected item and its neighbours from disk. Search by ID or step through frames with the arrow keys. The checkerboard makes alpha edges easier to inspect. Images which still need the game palette have no standalone RGB rendering. Keep the page in its original location relative to the graphics folder.
 
-`Compare.html` is self-contained. Each scene takes the path stem of an original and HD PPM pair, a tab label, a caption and a detail line. In the example, `wake-source.ppm` and `wake.ppm` came from a single presentation. The tool packages the exact RGB pixels as PNGs. Drag the divider, use the arrow keys or choose a full view. The page contains private game images and the playlists contain local paths. Keep both outside Git.
+`Compare.html` is self-contained. Each scene takes the path stem of an original and HD pair, a tab label, a caption and a detail line. In the example, `wake-source.ppm` and `wake.ppm` came from a single presentation. The tool packages the exact RGB pixels as PNGs. You can also use a pair of PNGs from the [playtest driver](playtesting.md). Send `original` and `grab` in HD without stepping between them. For files called `f0000804-source.png` and `f0000804.png` supply the stem `path/to/session/f0000804`. This mode needs Pillow and preserves the captured PNGs. If a complete PPM pair and PNG previews share a stem, the tool uses the raw PPM pair.
+
+Drag the divider, use the arrow keys or choose a full view. The page contains private game images and the playlists contain local paths. Keep both outside Git.

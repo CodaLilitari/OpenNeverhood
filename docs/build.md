@@ -27,7 +27,7 @@ cmake --build core --parallel 1
 ctest --test-dir core --output-on-failure
 ```
 
-The tests now include synthetic padded bitmaps, sparse runs, animation timing, redirected resources and newer-bank precedence. The same configuration works with a Visual Studio x64 developer prompt and Ninja using equivalent absolute paths.
+With tests enabled the core also checks save handling and the movie seek cache. The optional reader adds tests for padded bitmaps, sparse runs, animation timing, redirected resources and newer-bank precedence. The same configuration works with a Visual Studio x64 developer prompt and Ninja using equivalent absolute paths.
 
 ## Prepare the original program
 
@@ -83,7 +83,7 @@ cmake -S "$src" -B win "${options[@]}" \
   -DSDL_PREFIX="$PWD/mingw64" \
   -DCMAKE_C_FLAGS="-O1 -fwrapv -fno-strict-aliasing"
 cmake --build win --target OpenNeverhood verify_calls onh_parity onh_assets \
-  onh_verify_hd onh_compositor onh_archive_test --parallel 1
+  onh_verify_hd onh_compositor onh_archive_test onh_saves onh_seeks --parallel 1
 mkdir -p play
 cp win/OpenNeverhood.exe mingw64/bin/SDL2{,_ttf,_image}.dll play/
 cp "$(x86_64-w64-mingw32-gcc-posix -print-file-name=libwinpthread-1.dll)" play/
@@ -96,4 +96,14 @@ play\OpenNeverhood.exe retail user
 play\OpenNeverhood.exe retail user HD
 ```
 
-See [player validation](testing.md) for local tests and [restoration](restoration.md) to generate optional media. Choose one mode at a time. The optional HD pack is read locally. There is no download service or bundled game content.
+See [player validation](testing.md) for local tests and [restoration](restoration.md) to generate optional media. Use [the optional playtest driver](playtesting.md) for automated input, isolated saves and MCP. Build the test executable separately with `cmake --build win --target onh_session --parallel 1`. The Windows and Linux players themselves require neither a Python environment nor an MCP server.
+
+## Saves
+
+Run one player per user directory. Both display modes share `saves.ini` when pointed to the same folder. Choose a writable directory outside Git, the game and the HD pack. Close the game before copying a profile. The player holds an operating system lock on `.onh.lock` while running. An empty file may remain after exit. There is no need to remove it.
+
+The player writes a complete sibling file before replacing `saves.ini`. A reported write failure preserves the previous file. Check free space and folder permissions. If the player exits with code 65, set aside a copy of the unreadable profile and try another directory. An older build may already have truncated a slot. Replacing the reader cannot restore missing bytes.
+
+## What changes in a player build
+
+CMake adapts copies in the external build directory. The PCRecomp checkout, the disc and the lab stay unchanged. The player replaces four translated entry points and supplies one additional platform callback. It also integrates a save reader and writer, display support for 8-bit surfaces, cached movie seeks and narrower diagnostic logging. A mismatch with the expected translation or host layout stops configuration. Use the pinned inputs above.

@@ -1,4 +1,4 @@
-"""Make an offline, draggable comparison from matching NH_CAPTURE pairs."""
+"""Compare pairs from NH_CAPTURE or the optional local playtest driver."""
 import argparse
 import base64
 import json
@@ -33,6 +33,26 @@ def image(path, w, h):
     return "data:image/png;base64," + base64.b64encode(png).decode("ascii")
 
 
+def from_session(path, w, h):
+    # Embed the exact bytes sent by the session, with no image resampling.
+    from PIL import Image
+    with Image.open(path) as img:
+        if img.format != "PNG" or img.mode != "RGB" or img.size != (w, h):
+            raise ValueError(f"Expected a {w}x{h} RGB session PNG in {path}")
+        img.verify()
+    return "data:image/png;base64," + base64.b64encode(path.read_bytes()).decode("ascii")
+
+
+def pair(stem):
+    # The round-trip runner can leave PNG previews alongside the raw PPMs.
+    for extension, load in ((".ppm", image), (".png", from_session)):
+        a = Path(stem + "-source" + extension)
+        b = Path(stem + extension)
+        if a.is_file() and b.is_file():
+            return load(a, 640, 480), load(b, 1280, 960)
+    raise ValueError(f"Expected a complete original and HD pair for {stem}")
+
+
 def generate(output, scenes):
     if any((p / ".git").exists() for p in (output, *output.parents)):
         raise ValueError("Keep comparisons outside Git")
@@ -41,9 +61,8 @@ def generate(output, scenes):
         raise ValueError("Missing comparison template")
     pairs = []
     for stem, label, caption, detail in scenes:
-        pairs.append(dict(name=label, title=caption, info=detail,
-                          src=image(Path(stem+"-source.ppm"), 640, 480),
-                          hd=image(Path(stem+".ppm"), 1280, 960)))
+        source, rendered = pair(stem)
+        pairs.append(dict(name=label, title=caption, info=detail, src=source, hd=rendered))
     data = json.dumps(pairs, separators=(",", ":")).replace("<", "\\u003c")
     with output.open("x", encoding="utf-8", newline="\n") as f:
         f.write(template.replace("__DATA__", data))
@@ -55,6 +74,6 @@ if __name__ == "__main__":
     p.add_argument("output", type=Path)
     p.add_argument("--scene", action="append", nargs=4, required=True,
                    metavar=("STEM", "LABEL", "CAPTION", "DETAIL"),
-                   help="Read STEM-source.ppm and STEM.ppm from one game presentation")
+                   help="Read a STEM-source and STEM PPM or PNG pair from one presentation")
     args = p.parse_args()
     generate(args.output.resolve(), args.scene)

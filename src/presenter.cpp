@@ -3,11 +3,16 @@
  * presenter writes only its own 2x buffer. */
 #include "presenter.hpp"
 #include "display.hpp"
+#include "presentation.h"
 #include <map>
 #include <tuple>
 
 namespace {
 using namespace onh::display;
+OnhPresentation stats{};
+static void source_name(const std::string &value) {
+    std::snprintf(stats.resource,sizeof stats.resource,"%s",value.c_str());
+}
 
 struct Texture {
     std::vector<Byte> indices, coverage, mixed, edge;
@@ -56,6 +61,19 @@ struct Art {
         tex->seen = time;
         return true;
     }
+    // Record eligible pairs even when no variant has been generated yet.
+    // A shared screen alone is insufficient during fades and colour cycling.
+    bool matches_palette(const Texture &background, const View &v) const {
+        for (unsigned i=0; i<256; ++i) {
+            if (!tex->used[i]) continue;
+            const auto *p = background.palette.data()+4*i;
+            for (unsigned k=0; k<3; ++k) {
+                int current = int((v.palette[i] >> (8*k))&255);
+                if (std::abs(current-int(p[k]))>4) return false;
+            }
+        }
+        return true;
+    }
     bool room_color(const fs::path &root, const Art &back, const View &v, bool trace) {
         if (fixed || !back.fixed || !back.tex) return false;
         auto &t = *tex;
@@ -65,20 +83,13 @@ struct Art {
             t.announced = false;
             auto path = root / "graphics" / "rooms" / t.room / (name + ".png");
             std::error_code error;
-            if (fs::is_regular_file(path,error))
-                t.picture.decode(SDL_RWFromFile(path.string().c_str(), "rb"), 2*w, 2*h);
-        }
-        if (t.picture.pixels.empty()) return false;
-        // Palette animation, fades and colour cycling still take precedence.
-        // Only use a room-specific image while all of its colours are valid.
-        for (unsigned i=0; i<256; ++i) {
-            if (!t.used[i]) continue;
-            const auto *p = back.tex->palette.data()+4*i;
-            for (unsigned k=0; k<3; ++k) {
-                int current = int((v.palette[i] >> (8*k))&255);
-                if (std::abs(current-int(p[k]))>4) return false;
+            if (fs::is_regular_file(path,error) &&
+                !t.picture.decode(SDL_RWFromFile(path.string().c_str(), "rb"), 2*w, 2*h)) {
+                ++stats.errors;
+                std::cerr << "[OpenNeverhood] Unreadable room variant " << t.room << ' ' << name << '\n';
             }
         }
+        if (t.picture.pixels.empty() || !matches_palette(*back.tex,v)) return false;
         if (trace && !t.announced) {
             std::cerr << "[hd-color] " << back.name << ' ' << name << '\n';
             t.announced = true;
@@ -134,6 +145,44 @@ class Scene {
         head = int(marks.size()-1);
     }
 
+    // Reuse the last completed scene only when both the indices and every
+    // palette entry still agree. Scrolling, cursor movement, palette cycling
+    // and fades all invalidate the output. Clips are always tried first.
+    std::vector<Byte> last_view;
+    std::vector<U32> last_output;
+    std::array<U32,256> last_palette{};
+    std::vector<Candidate> last_good;
+    std::string last_room;
+    int last_base = -1;
+    int last_w{}, last_h{};
+    bool same(const View &v) const {
+        if (v.w!=last_w || v.h!=last_h ||
+            std::memcmp(v.palette,last_palette.data(),sizeof last_palette)) return false;
+        for (int y=0; y<v.h; ++y)
+            if (std::memcmp(last_view.data()+y*v.w, v.px+y*v.pitch, v.w)) return false;
+        return true;
+    }
+    void remember(const View &v, const std::vector<Candidate> &good) {
+        last_view.resize(size_t(v.w)*v.h);
+        for (int y=0; y<v.h; ++y)
+            std::memcpy(last_view.data()+y*v.w, v.px+y*v.pitch, v.w);
+        std::memcpy(last_palette.data(), v.palette, sizeof last_palette);
+        last_output.assign(v.output,v.output+size_t(v.w)*v.h*4);
+        last_good = good;
+        last_w = v.w;
+        last_h = v.h;
+    }
+    void log(unsigned frame, const Candidate &c, const View &v) const {
+        const auto &item = art[c.id];
+        const char *room = "";
+        if (!item.fixed) {
+            bool fits = last_base >= 0 && item.matches_palette(*art[last_base].tex,v);
+            room = fits ? last_room.c_str() : "-";
+        }
+        std::fprintf(stderr, "[hd] %u %s %d,%d%s%s%s\n", frame, item.name.c_str(), c.x, c.y,
+                     c.orient ? " mirrored" : "", item.fixed ? "" : " palette=", room);
+    }
+
     std::vector<Byte> claimed;
     struct Match {
         Candidate c;
@@ -165,7 +214,7 @@ class Scene {
             for (int x=std::max(0,-c.x); x<std::min(r.w,v.w-c.x); ++x) {
                 auto i = y*r.w+(c.orient ? r.w-1-x : x);
                 if (a.coverage[i] && a.indices[i] && v.at(c.x+x,c.y+y)==a.indices[i])
-                    action((y+c.y)*v.w+(x+c.x));
+                    action((y+c.y)*v.w+(x+c.x),a.indices[i]);
             }
     }
 
@@ -222,6 +271,11 @@ class Scene {
         const bool rgba = r.fixed || room;
         const bool cutout = back && rgba && back!=&a;
         const auto &palette = room ? back->palette : a.palette;
+        std::array<bool,256> exact{};
+        if (rgba) for (unsigned i=0; i<256; ++i) {
+            auto p = palette.data()+4*i;
+            exact[i] = (v.palette[i]&0xffffffu) == (U32(p[0]) | U32(p[1])<<8 | U32(p[2])<<16);
+        }
         int left = std::max(0,-c.x), right = std::min(r.w,v.w-c.x);
         for (int y=std::max(0,-c.y); y<std::min(r.h,v.h-c.y); ++y) {
             for (int x=left; x<right; ++x) {
@@ -252,12 +306,25 @@ class Scene {
                             auto s = a.picture.pixels[at];
                             alpha = s>>24;
                             if (!alpha) continue;
-                            color = correct(s, palette.data()+4*id, v.palette[id]);
+                            color = exact[id] ? s|0xff000000u : correct(s, palette.data()+4*id, v.palette[id]);
                         } else {
                             const Byte *data = a.mixed.data()+4*at;
                             alpha = data[3];
-                            color = mix(from_palette(v.palette[data[0]]),
-                                        from_palette(v.palette[data[1]]),data[2]);
+                            color = from_palette(v.palette[id]);
+                            if (data[2] && data[1]!=id) {
+                                // The index texture may sample a colour key
+                                // or a pixel now hidden by a closer layer.
+                                // Mix only colours still visible on this
+                                // side of the source pixel. j is screen
+                                // space, so this also handles mirroring.
+                                const int u = bx+(j ? 1 : -1), b = by+(k ? 1 : -1);
+                                const bool col = u>=0 && u<v.w, row = b>=0 && b<v.h;
+                                const Byte other = data[1];
+                                if ((col && v.at(u,by)==other) ||
+                                    (row && v.at(bx,b)==other) ||
+                                    (col && row && v.at(u,b)==other))
+                                    color = mix(color,from_palette(v.palette[other]),data[2]);
+                            }
                         }
                         if (alpha==255) { dst[j]=color; continue; }
                         U32 below = dst[j];
@@ -274,6 +341,95 @@ class Scene {
                 }
             }
         }
+    }
+
+    // Correct the backdrop once per palette. Only put it under pixels
+    // still belonging to the room. This preserves overlays that have no
+    // replacement, including unrecognized sprites and the live cursor.
+    std::array<U32,256> wall_palette{};
+    std::vector<U32> wall;
+    int wall_id = -1;
+    void backdrop(const Candidate &c, const View &v, const Texture &t) {
+        if (wall_id != int(c.id) || std::memcmp(v.palette,wall_palette.data(),sizeof wall_palette)) {
+            wall_id = -1;
+            wall.resize(size_t(v.w)*v.h*4);
+            View plain{t.indices.data(), v.w, v.w, v.h, wall.data(), v.palette};
+            plain.original();
+            paint(c,plain,&t,false);
+            std::memcpy(wall_palette.data(),v.palette,sizeof wall_palette);
+            wall_id = int(c.id);
+        }
+        std::memcpy(v.output,wall.data(),wall.size()*sizeof(U32));
+        for (int y=0; y<v.h; ++y) {
+            const auto *src = v.px+y*v.pitch;
+            const auto *back = t.indices.data()+y*v.w;
+            if (!std::memcmp(src,back,v.w)) continue;
+            for (int x=0; x<v.w; ++x) {
+                if (src[x] == back[x]) continue;
+                auto color = from_palette(v.palette[src[x]]);
+                auto top = v.row(2*y)+2*x, bottom = top+2*v.w;
+                top[0] = top[1] = bottom[0] = bottom[1] = color;
+            }
+        }
+    }
+
+    // Vertical tags end on the current line and start seven lines earlier.
+    // A band can reuse its votes only if that entire footprint is unchanged.
+    struct Band { std::vector<Candidate> votes; unsigned horizontal{}, vertical{}; };
+    std::vector<Band> bands;
+    void scan(const View &v, std::map<Candidate, unsigned> &votes, bool previous) {
+        unsigned across=16000, down=2400;
+        bands.resize((v.h+7)/8);
+        if (has_vertical) columns.assign(v.w,0);
+        bool skipped = false;
+        for (int top=0; top<v.h && across; top+=8) {
+            int low = std::max(0,top-7), end = std::min(top+8,v.h);
+            auto &band = bands[top/8];
+            bool unchanged = previous && band.horizontal < across && band.vertical < down;
+            for (int y=low; unchanged && y<end; ++y)
+                unchanged = !std::memcmp(last_view.data()+y*v.w,v.px+y*v.pitch,v.w);
+            if (unchanged) {
+                across -= band.horizontal;
+                down -= band.vertical;
+                skipped = true;
+            } else {
+                if (has_vertical && skipped && down) {
+                    columns.assign(v.w,0);
+                    for (int y=low; y<top; ++y)
+                        for (int x=0; x<v.w; ++x) columns[x] = (columns[x]<<8)|v.at(x,y);
+                }
+                skipped = false;
+                band.votes.clear();
+                band.horizontal = across;
+                band.vertical = down;
+                auto observe = [&](int i, U64 tag, int x, int y, unsigned &budget) {
+                    for (int n=0; i>=0 && n<128 && budget; ++n, i=marks[i].next) {
+                        const auto &m=marks[i];
+                        if (m.tag!=tag) continue;
+                        --budget;
+                        band.votes.push_back({m.art,x-m.x,y-m.y,m.mirror});
+                    }
+                };
+                for (int y=top; y<end && across; ++y) {
+                    U64 tag = 0;
+                    for (int x=0; x<v.w; ++x) {
+                        auto id = v.at(x,y);
+                        tag = (tag<<8) | id;
+                        if (x>=7 && tag) observe(buckets[bucket(tag)],tag,x,y,across);
+                        if (has_vertical && down) {
+                            auto &col=columns[x];
+                            col=(col<<8) | id;
+                            if (y>=7 && col) observe(vertical_heads[bucket(col)&4095],col,x,y,down);
+                        }
+                    }
+                }
+                band.horizontal -= across;
+                band.vertical -= down;
+            }
+            for (auto &c : band.votes) ++votes[c];
+        }
+        // A truncated band and those below it cannot seed a later scan.
+        if (!across || !down) bands.clear();
     }
 
     void read_markers(std::istream &in, bool down) {
@@ -338,40 +494,35 @@ public:
     }
 
     unsigned draw(const fs::path &root, const View &v, unsigned frame, bool trace) {
-        if (art.empty()) return 0;
-        std::map<Candidate, unsigned> votes;
-        unsigned across=16000, down=2400;
-        auto observe = [&](int i, U64 tag, int x, int y, unsigned &budget) {
-            for (int n=0; i>=0 && n<128 && budget; ++n, i=marks[i].next) {
-                const auto &m=marks[i];
-                if (m.tag!=tag) continue;
-                --budget;
-                ++votes[Candidate{m.art, x-m.x, y-m.y, m.mirror}];
+        if (art.empty()) { v.original(); return 0; }
+        if (same(v)) {
+            ++stats.reused;
+            source_name(last_room);
+            std::memcpy(v.output,last_output.data(),last_output.size()*sizeof(U32));
+            for (const auto &c : last_good) {
+                art[c.id].tex->seen = frame;
+                if (trace) log(frame,c,v);
             }
-        };
-        if (has_vertical) columns.assign(v.w,0);
-        for (int y=0; y<v.h && across; ++y) {
-            U64 tag = 0;
-            for (int x=0; x<v.w; ++x) {
-                auto id = v.at(x,y);
-                tag = (tag<<8) | id;
-                if (x>=7 && tag) observe(buckets[bucket(tag)],tag,x,y,across);
-                if (has_vertical && down) {
-                    auto &col=columns[x];
-                    col=(col<<8) | id;
-                    if (y>=7 && col) observe(vertical_heads[bucket(col)&4095],col,x,y,down);
-                }
-            }
+            return unsigned(last_good.size());
         }
+        bool reuse = last_w==v.w && last_h==v.h && !bands.empty();
+        last_w = 0;
+        std::map<Candidate, unsigned> votes;
+        scan(v,votes,reuse);
         std::vector<Match> candidates;
         unsigned loads=0;
+        bool deferred=false;
         for (const auto &entry : votes) {
             const auto &c = entry.first;
             auto &r = art[c.id];
             if (entry.second < (r.markers >= 4 ? 2u : 1u) || r.failed) continue;
             bool fresh = !r.tex;
-            if (fresh && loads >= 36) continue;
-            if (!r.load(root,source,frame)) continue;
+            if (fresh && loads >= 36) { deferred=true; continue; }
+            if (!r.load(root,source,frame)) {
+                ++stats.errors;
+                std::cerr << "[OpenNeverhood] Unreadable indexed texture " << r.name << '\n';
+                continue;
+            }
             if (fresh) { loaded.push_back(c.id); ++loads; }
             auto m = score(c,v);
             int threshold = r.vertical ? 85 : (r.w>=400 ? 33 : 61);
@@ -384,15 +535,32 @@ public:
             if (a.hit != b.hit) return a.hit > b.hit;
             return a.c < b.c;
         });
+        // Some animation frames include a large piece of the room around a
+        // small moving part. An idle wall can match many such poses. Pick the
+        // most strongly supported full background first, then require actual
+        // foreground pixels before a smaller candidate can claim that space.
+        const Match *base = nullptr;
+        for (auto &m : candidates) {
+            auto &r = art[m.c.id];
+            if (r.fixed && !m.c.orient && !m.c.x && !m.c.y && r.w==v.w && r.h==v.h &&
+                (!base || m.hit > base->hit)) base = &m;
+        }
+        auto *background = base ? art[base->c.id].tex.get() : nullptr;
         std::vector<Candidate> good;
         claimed.assign(size_t(v.w)*v.h, 0);
         for (auto &m : candidates) {
             auto &r = art[m.c.id];
-            if (r.area() <= 90000) {
-                int free = 0;
-                spans(m.c, v, [&](int pixel) { if (!claimed[pixel]) ++free; });
-                if (free*4 < m.hit) continue;
-                spans(m.c, v, [&](int pixel) { claimed[pixel] = 1; });
+            if (&m != base && r.area() <= 90000) {
+                int free = 0, distinct = 0;
+                spans(m.c, v, [&](int pixel,Byte value) {
+                    if (claimed[pixel]) return;
+                    ++free;
+                    if (background && (!background->coverage[pixel] ||
+                        background->indices[pixel]!=value)) ++distinct;
+                });
+                // A single distinctive pixel can be enough for a tiny icon.
+                if (free*4 < m.hit || (background && (!distinct || distinct*32 < free))) continue;
+                spans(m.c, v, [&](int pixel,Byte) { claimed[pixel] = 1; });
             }
             key_mask(r);
             good.push_back(m.c);
@@ -401,15 +569,18 @@ public:
             if (art[a.id].area() != art[b.id].area()) return art[a.id].area() > art[b.id].area();
             return a < b;
         });
-        const Art *back = nullptr;
+        const Art *back = base ? &art[base->c.id] : nullptr;
+        last_room = back ? back->name : "";
+        last_base = base ? int(base->c.id) : -1;
+        source_name(last_room);
+        bool first_is_base = base && !(good.front()<base->c) && !(base->c<good.front());
+        if (first_is_base) backdrop(good.front(),v,*background);
+        else v.original();
         for (const auto &c : good) {
             auto &item = art[c.id];
             bool room = variants && back && item.room_color(root,*back,v,trace);
-            paint(c,v,back ? back->tex.get() : nullptr,room);
-            if (item.fixed && !c.orient && !c.x && !c.y && item.w==v.w && item.h==v.h)
-                back = &item;
-            if (trace) std::cerr << "[hd] " << frame << ' ' << art[c.id].name << ' '
-                                 << c.x << ',' << c.y << (c.orient ? " mirrored" : "") << '\n';
+            if (!first_is_base || &c!=&good.front()) paint(c,v,background,room);
+            if (trace) log(frame,c,v);
         }
         // Evict decoded frames once they have been absent for a few presentations.
         loaded.erase(std::remove_if(loaded.begin(), loaded.end(), [&](unsigned id) {
@@ -417,6 +588,7 @@ public:
             if (frame-r.tex->seen <= (r.w>=400 ? 3u : 12u)) return false;
             r.tex.reset(); return true;
         }),loaded.end());
+        if (!deferred) remember(v,good);
         return unsigned(good.size());
     }
 };
@@ -425,7 +597,6 @@ Scene scene;
 fs::path folder;
 std::map<U32, Clip> clips;
 std::map<std::int64_t, std::string> movies;
-unsigned presented, movie_frames, scene_frames, placements, rejected;
 bool trace, use_art;
 
 static void movie(U32 handle, std::int64_t offset, U32 frame, U32 count,
@@ -447,7 +618,7 @@ static void movie(U32 handle, std::int64_t offset, U32 frame, U32 count,
         }
         if (clip.film && clip.w == width && clip.h == height) clip.queue(frame, indices);
     } catch (const std::exception &e) {
-        ++rejected;
+        ++stats.errors;
         std::cerr << "[OpenNeverhood] Using the original movie. " << e.what() << '\n';
     }
 }
@@ -456,24 +627,42 @@ static int compose(const Byte *px, int pitch, int w, int h, U32 *out, const U32 
     if (!px || !out || !palette || pitch < w || w < 1 || h < 1 || w > 1280 || h > 960) return 0;
     try {
         View v{px, pitch, w, h, out, palette};
-        ++presented;
-        v.original();
+        ++stats.presented;
+        stats.kind = ONH_SOURCE;
+        stats.resource[0] = 0;
+        stats.movie_frame = 0;
+        auto underlay = [&](bool inset) {
+            if (use_art && inset) {
+                auto n = scene.draw(folder,v,stats.presented,trace);
+                stats.placements += n;
+                if (n) ++stats.composites;
+            } else v.original();
+        };
         for (auto &entry : clips) {
             auto &clip = entry.second;
-            if (clip.draw(v)) {
-                if (trace) std::cerr << "[hd] " << presented << " movie " << clip.key
+            if (clip.draw(v,underlay)) {
+                if (trace) std::cerr << "[hd] " << stats.presented << " movie " << clip.key
                                      << ' ' << clip.decoded << '\n';
-                ++movie_frames;
+                ++stats.movies;
+                stats.kind = ONH_MOVIE;
+                stats.movie_frame = unsigned(clip.decoded);
+                source_name(clip.key);
                 return 1;
+            }
+            if (clip.bad_packet) {
+                clip.bad_packet = false;
+                ++stats.errors;
+                std::cerr << "[OpenNeverhood] Unreadable movie packet in " << clip.key
+                          << ", returning to the original for this clip\n";
             }
         }
         if (use_art) {
-            auto n = scene.draw(folder, v, presented, trace);
-            if (n) { placements += n; ++scene_frames; }
-        }
+            auto n = scene.draw(folder, v, stats.presented, trace);
+            if (n) { stats.placements += n; ++stats.scenes; stats.kind = ONH_SCENE; }
+        } else v.original();
         return 1;
     } catch (const std::exception &e) {
-        if (!rejected++) std::cerr << "[OpenNeverhood] Presenter fallback. " << e.what() << '\n';
+        if (!stats.errors++) std::cerr << "[OpenNeverhood] Presenter fallback. " << e.what() << '\n';
         return 0;
     }
 }
@@ -494,6 +683,7 @@ void init_presenter(NhPresenter &presenter, const std::filesystem::path &root,
         scene.open(folder);
         use_art = true;
     } catch (const std::exception &e) {
+        ++stats.errors;
         std::cerr << "[OpenNeverhood] Using retail artwork. " << e.what() << '\n';
     }
     presenter.compose = compose;
@@ -501,8 +691,11 @@ void init_presenter(NhPresenter &presenter, const std::filesystem::path &root,
     presenter.closed = closed;
 }
 
+extern "C" const OnhPresentation *onh_presentation() { return &stats; }
+
 void report_presenter() {
-    std::cerr << "[OpenNeverhood] presented=" << presented << " movies=" << movie_frames
-              << " scenes=" << scene_frames << " placements=" << placements
-              << " errors=" << rejected << '\n';
+    std::cerr << "[OpenNeverhood] presented=" << stats.presented << " movies=" << stats.movies
+              << " scenes=" << stats.scenes << " placements=" << stats.placements
+              << " errors=" << stats.errors << " reused=" << stats.reused
+              << " composites=" << stats.composites << '\n';
 }
