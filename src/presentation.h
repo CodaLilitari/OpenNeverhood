@@ -1,5 +1,6 @@
 #ifndef ONH_PRESENTATION_H
 #define ONH_PRESENTATION_H
+#include <stdint.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -15,6 +16,7 @@ typedef struct {
 } OnhPresentation;
 
 const OnhPresentation *onh_presentation(void);
+void onh_prepare_movie(uint32_t handle, int64_t offset, uint32_t count, int width, int height);
 
 #ifdef __cplusplus
 }

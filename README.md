@@ -12,6 +12,8 @@ The [PCRecomp lab](https://github.com/CodaLilitari/neverhood-pcrecomp-lab) build
 
 **[Download Windows x64 Preview 1](https://github.com/CodaLilitari/OpenNeverhood/releases/download/v0.1.0-preview.1/OpenNeverhood-win64.zip)** · 69.8 MiB · [Release notes](https://github.com/CodaLilitari/OpenNeverhood/releases/tag/v0.1.0-preview.1) · [SHA-256](https://github.com/CodaLilitari/OpenNeverhood/releases/download/v0.1.0-preview.1/OpenNeverhood-win64.zip.sha256)
 
+**Source update.** The [movie timing fix](docs/testing.md#movie-timing) is on the main branch for both Original and HD. The Preview 1 download predates this change. Existing saves and HD packs remain compatible.
+
 The kit is unsigned. Use Windows 10 or 11 x64 with .NET Framework 4.8 and allow 1.1 GiB free after extraction. The optional HD downloads and disk requirements are listed in [Windows setup](docs/windows.md#build-only-the-hd-packs-you-want).
 
 [![The OpenNeverhood disc workshop with a drop zone for the original game](docs/screenshots/setup.png)](docs/windows.md)

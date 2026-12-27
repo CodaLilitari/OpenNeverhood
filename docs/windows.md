@@ -47,11 +47,15 @@ Switch back and forth with **Original** and **HD**. If you built graphics or mov
 
 ## Updates, saves and recovery
 
-The default library is **OpenNeverhood Data** beside the launcher. **Help & saves** opens that folder. You can also start the launcher against an existing library on another drive.
+The default library is **OpenNeverhood Data** beside the launcher. **Help & saves** opens that folder.
+
+**Updating from Preview 1** rebuilds the player. The [movie timing fix](testing.md#movie-timing) is in the source tree. The download above still contains the earlier player. You can keep your existing movies, artwork and sound. Back up the **Saves** folder, close the game and launcher, then extract a newer kit built from this source into a separate folder. Open PowerShell in the new folder and run the following command with the full path to your existing library.
 
 ```powershell
-.\OpenNeverhood.exe --library "D:\Games\My Neverhood data"
+.\OpenNeverhood.exe --library "D:\Games\My old kit\OpenNeverhood Data"
 ```
+
+On **Rebuild your player**, leave the source blank and choose **Set up and play**. The launcher reuses the originals and switches players after the opening test passes. Use this command again or keep the `--library` argument in a shortcut to continue using that library. Starting the new launcher without it selects the default library beside the new kit.
 
 * **Saves** holds your progress. Back it up before an update. The game and setup share a lock so two instances cannot change the same library at once.
 * **Verify files** checks the active program, support libraries, the eight originals and installed HD packs. Reading all the movies can take several minutes. The active player checks its own files and originals again before launching.

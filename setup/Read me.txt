@@ -32,8 +32,14 @@ Data, updates and recovery
 OpenNeverhood Data sits next to the launcher. Back up its Saves folder.
 Keep the copies, Workshop and HD directories private. Do not distribute the
 originals, generated code, local player, recordings or graphics.
-To update, extract a new ZIP separately. Keep the old installation until
-you have verified the new copy. Rebuild can reuse previously imported files.
+For an update, extract the new ZIP separately. Open PowerShell in the new
+folder and run this command with the path to your existing data folder.
+
+.\OpenNeverhood.exe --library "D:\Games\My old kit\OpenNeverhood Data"
+
+Leave the source blank and choose Set up and play. Setup rebuilds only the
+player. Your saves and HD packs stay in place. Keep the old installation
+until you verify the update. Use the same command to reopen this library.
 Verify files checks your originals and any installed HD packs. Reading the
 full set can take several minutes.
 For a different library, use OpenNeverhood.exe --library "D:\Games\My copy".

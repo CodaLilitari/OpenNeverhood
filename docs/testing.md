@@ -36,6 +36,32 @@ The full local packs were built in stages. Portable tests included a fresh expor
 
 The output checks compare the sound and film timelines with the originals. Neural inference can vary by processor, driver and math library. Each installed pack records its own fingerprint after verification. **Verify files** checks against that build, so a working installation needs no model or network to recheck its files.
 
+## Movie timing
+
+The Preview 2 results below describe a local Windows candidate. The Preview 1 download predates these changes. The full campaign results in the next section are from the earlier reference run.
+
+A late picture could make several others disappear. When the game tried to catch up, it could submit several pictures inside one 15 ms display interval. A long read could also empty the sound buffer while the movie clock kept advancing.
+
+Both Original and HD need compressed frames from the original game archives. Preview 2 tries to read the whole run of frame data before the first timed decode. All open movies share a 32 MiB limit. If a movie starts partway through, the data does not fit or the bulk read fails, the decoder can still read individual packets. A slow drive can add a pause before playback begins.
+
+In a Windows opening replay, the timing fix alone preserved all 973 pictures but the decoder made 977 archive reads after the first frame. One 3,220-byte read took 836 ms. With buffering, the player read 4,916,056 bytes in one call before starting the clock, then made zero archive reads between pictures. The longest interval between display calls fell from 854 to 85 ms in these two runs. System load and disk cache state varied. In a separate check across all 551 movies, the buffered data matched the original bytes for 55,273 frames read in both directions.
+
+The HD player also prepares the movie index before starting playback. It reads the next group of compressed frames while the current group plays. For restored sound it asks the operating system to [read the selected track ahead](https://learn.microsoft.com/en-us/windows/win32/api/memoryapi/nf-memoryapi-prefetchvirtualmemory) outside the mixer lock. Decoding and drawing stay on the presentation thread. No change to a movie or sound pack is required.
+
+During catch-up the player checks for a 33 ms interval between display attempts on a 15 fps movie. This interval is measured from the start of a presentation. When sound is playing, the movie clock accounts for samples the mixer actually used. If the device stops responding, the picture can continue. When sound returns, its timing correction is limited to half a frame per picture. The player applies this limit once per new frame. Polling a final frame twice must not insert an extra picture at a cut. Seeks and loops keep the game's own timeline, including short animations that resume when you close a menu.
+
+[Run the session tests](playtesting.md#build-outside-the-source-tree) with the original files and a disposable profile. The test clock advances on timer polls and explicit waits. Reading it for a playback measurement leaves it unchanged. The following checks cover 48 frames of the opening at 15 fps. The uninterrupted run continues to the cut into gameplay.
+
+| Interruption | Preview 2 result |
+| --- | --- |
+| None | All 48 frames in 3.2 seconds |
+| Foreground paused for 320 ms | All 48 in 3.2 seconds, including the pause. The earlier player jumped from frame 38 to 44. |
+| Foreground paused for 2.5 seconds | All 48 in about 4.67 seconds. The earlier player advanced from 38 to 59 to 76. The extra time accounts for silence after the buffer emptied. |
+| Audio callbacks suspended for 650 ms | All 48 frames with no gap over 115 ms |
+| No callbacks during the interval | All 48 in 3.2 seconds |
+
+A separate Windows replay checks the short ending. The game decodes 370 frames and requests pictures 0 through 368 before cutting away. An instrumented build counted the original decodes, HD pictures and SDL display calls separately. With an imposed 320 ms delay, all 369 requested pictures reached a hidden Direct3D 11 window in order. Repeated refreshes of the same picture did not count toward that total. With a 2.5 s stall in the same scene, Preview 1 cut away with 1.71 seconds of sound still queued. Preview 2 had 87 ms left. Both builds submitted all 369 pictures in that comparison. These tests check submissions to the renderer with simulated audio. Physical display timing and speaker output depend on the machine.
+
 ## Campaign route
 
 The local Windows x64 playtest ran the game from a new user folder through both endings. The test used the supported US disc, [the optional session player](playtesting.md) and ordinary mouse and keyboard input. Its first launch had no saved data. Each subsequent process received only a copy of the slot file written by the preceding game, with two branches from the seventh process. Reaching a later checkpoint required using the Load Game menu. The run made no direct changes to puzzle state or saved values.

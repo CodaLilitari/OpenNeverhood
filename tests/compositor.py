@@ -24,7 +24,41 @@ def marker(width, height, offset, palette, name, samples, x=0, y=0):
             + name + struct.pack("<HH8s", x, y, samples))
 
 
+def movies(root):
+    # Lossless test pixels keep frame ordering and channel checks exact.
+    def chunk(kind, contents):
+        return kind + struct.pack("<I", len(contents)) + contents + b"\0" * (len(contents) & 1)
+
+    def form(kind, indices, index=True, bad_offset=False):
+        media, table = bytearray(b"movi"), bytearray()
+
+        def add(tag, data):
+            table.extend(struct.pack("<4sIII", tag, 16, len(media), len(data)))
+            media.extend(chunk(tag, data))
+
+        for i in indices:
+            tile = root / "tile.png"
+            png(tile, 3, 2, lambda x, y: (i + x, 11 + y, 49, 255))
+            add(b"00dc" if i % 2 == 0 else b"00db", tile.read_bytes())
+            add(b"01wb", b"odd")
+        if bad_offset:
+            struct.pack_into("<I", table, 8, 0xfffffff0)
+        return chunk(b"RIFF", kind + chunk(b"LIST", media) + (chunk(b"idx1", table) if index else b""))
+
+    ordered = form(b"AVI ", range(47))
+    (root / "ordered.avi").write_bytes(ordered)
+    # Leave the index intact but replace the tag on the second video packet.
+    (root / "wrong-tag.avi").write_bytes(ordered.replace(b"00db", b"01wb", 1))
+    bad_size = bytearray(ordered)
+    struct.pack_into("<I", bad_size, ordered.index(b"00db") + 4, 1)
+    (root / "wrong-size.avi").write_bytes(bad_size)
+    (root / "stale.avi").write_bytes(form(b"AVI ", range(47), bad_offset=True))
+    (root / "split.avi").write_bytes(
+        form(b"AVI ", range(31)) + form(b"AVIX", range(31, 47), index=False))
+
+
 def fixture(root):
+    movies(root)
     # Legal packet boundaries, deliberately invalid MJPEG payload.
     movi = b"movi00dc" + struct.pack("<I", 4) + b"oops"
     form = b"AVI LIST" + struct.pack("<I", len(movi)) + movi

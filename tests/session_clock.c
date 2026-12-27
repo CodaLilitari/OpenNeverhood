@@ -8,7 +8,7 @@
 #include <unistd.h>
 
 static uint64_t now = 1000000000000ULL;
-static uint64_t last_mix;
+static uint64_t last_mix, suspended_until;
 static SDL_AudioSpec mixer;
 static int active;
 static uint64_t mixed, audible;
@@ -21,6 +21,10 @@ void onh_test_levels(unsigned *maximum, uint64_t *sum_squares) {
     peak = 0;
     energy = 0;
 }
+
+/* Reading the movie position is an observation. Only the underlying
+ * timer polls and explicit waits should advance this test clock. */
+uint64_t __wrap_onh_movie_sample_ns(void) { return now; }
 
 int __real_clock_gettime(clockid_t, struct timespec *);
 int __wrap_clock_gettime(clockid_t id, struct timespec *ts) {
@@ -65,6 +69,8 @@ void __wrap_SDL_PauseAudioDevice(SDL_AudioDeviceID id, int paused) {
     if (id == 2) { active = !paused; last_mix = now; }
 }
 void onh_test_audio(uint64_t *millis, uint64_t *frames, uint64_t *nonzero) {
+    if (active && last_mix < suspended_until)
+        last_mix = now < suspended_until ? now : suspended_until;
     if (active) {
         int16_t pcm[2048];
         const uint64_t step = (uint64_t)mixer.samples * 1000000000 / mixer.freq;
@@ -83,4 +89,16 @@ void onh_test_audio(uint64_t *millis, uint64_t *frames, uint64_t *nonzero) {
     *millis = now / 1000000;
     *frames = mixed;
     *nonzero = audible;
+}
+
+/* Simulate the opposite case, a device which misses callbacks temporarily. */
+void onh_test_suspend(unsigned milliseconds) {
+    suspended_until = now + (uint64_t)milliseconds * 1000000;
+}
+
+/* Simulate work in the foreground while the audio device keeps playing. */
+void onh_test_stall(unsigned milliseconds) {
+    uint64_t ms, frames, nonzero;
+    now += (uint64_t)milliseconds * 1000000;
+    onh_test_audio(&ms, &frames, &nonzero);
 }

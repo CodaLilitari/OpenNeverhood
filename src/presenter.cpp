@@ -758,25 +758,16 @@ std::map<U32, Clip> clips;
 std::map<std::int64_t, std::string> movies;
 bool trace, use_art, use_movies;
 
-static void movie(U32 handle, std::int64_t offset, U32 frame, U32 count,
+static void movie(U32 handle, std::int64_t, U32 frame, U32 count,
                   int width, int height, const Byte *indices) {
-    if (!use_movies || !indices || width < 1 || width > 640 || height < 1 || height > 480 || frame >= count) return;
+    auto it = clips.find(handle);
+    if (!indices || frame >= count || it == clips.end()) return;
+    auto &clip = it->second;
+    if (!clip.film || clip.w != width || clip.h != height) return;
     try {
-        auto [it, fresh] = clips.try_emplace(handle);
-        auto &clip = it->second;
-        if (fresh) {
-            auto id = movies.find(offset);
-            if (id == movies.end() || id->second.empty()) return;
-            clip.key = id->second;
-            clip.w = width;
-            clip.h = height;
-            auto film = std::make_unique<Avi>(folder / "movies" / (clip.key + ".avi"));
-            if (film->count() != count) throw std::runtime_error("Frame count mismatch");
-            clip.film = std::move(film);
-            std::cerr << "[OpenNeverhood] Movie " << clip.key << " ready, " << count << " frames\n";
-        }
-        if (clip.film && clip.w == width && clip.h == height) clip.queue(frame, indices);
+        clip.queue(frame, indices);
     } catch (const std::exception &e) {
+        clip.film.reset();
         ++stats.errors;
         std::cerr << "[OpenNeverhood] Using the original movie. " << e.what() << '\n';
     }
@@ -826,6 +817,29 @@ static int compose(const Byte *px, int pitch, int w, int h, U32 *out, const U32 
     }
 }
 } // namespace
+
+/* Opening a large replacement can require disk seeks. Do it before the
+ * first SmackDoFrame starts the movie clock and feeds the sound device. */
+extern "C" void onh_prepare_movie(uint32_t handle, int64_t offset, uint32_t count,
+                                  int width, int height) {
+    if (!use_movies || width < 1 || width > 640 || height < 1 || height > 480) return;
+    try {
+        auto id = movies.find(offset);
+        if (id == movies.end() || id->second.empty()) return;
+        auto &clip = clips[handle];
+        clip.key = id->second;
+        clip.w = width;
+        clip.h = height;
+        auto film = std::make_unique<Avi>(folder / "movies" / (clip.key + ".avi"));
+        if (film->count() != count) throw std::runtime_error("Frame count mismatch");
+        film->start_playback();
+        clip.film = std::move(film);
+        std::cerr << "[OpenNeverhood] Movie " << clip.key << " ready, " << count << " frames\n";
+    } catch (const std::exception &e) {
+        ++stats.errors;
+        std::cerr << "[OpenNeverhood] Using the original movie. " << e.what() << '\n';
+    }
+}
 
 std::uint32_t movie_key(std::int64_t offset) {
     const auto it = movies.find(offset);

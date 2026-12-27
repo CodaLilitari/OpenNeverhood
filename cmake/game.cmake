@@ -89,6 +89,11 @@ if(ONH_LAB)
     if (!hd || g_mode != 0 || onh_classic ||
         !onh_scale_draw(&onh_scale, g_ren, g_hd, tw, th, &g_dst)) {
         ]=] "${toolkit}" "}\n    " "${suffix}")
+    string(APPEND adjusted [=[
+
+uint32_t onh_screen_last_ms(void) { return g_last_present; }
+uint64_t onh_movie_sample_ns(void) { return hle_mono_ns(); }
+]=])
     file(CONFIGURE OUTPUT "${out}/screen.c" CONTENT "${adjusted}" @ONLY)
     set(screen "${out}/screen.c" PARENT_SCOPE)
   endfunction()
@@ -173,18 +178,55 @@ if(ONH_LAB)
     set(original "${ONH_LAB}/movies.c")
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${original}")
     file(READ "${original}" source)
-    foreach(needle IN ITEMS "    smk_Open();" "    smk_Close();" "    for (uint32_t i = 0; i + 1 < requested; i++) {"
+    foreach(needle IN ITEMS "#include \"smack.c\"" "    smk_DoFrame();" "{ smk_Wait();" "    g->FrameNum = requested - 1;"
+            "    smk_Open();" "    smk_Close();" "    for (uint32_t i = 0; i + 1 < requested; i++) {"
             "        if (!size) continue;" "        if (pos < size) decode_video_chunk(s, data + pos, size - pos);")
       string(FIND "${source}" "${needle}" found)
       if(found LESS 0)
         message(FATAL_ERROR "Unexpected movie seek implementation in the lab")
       endif()
     endforeach()
+    # Keep the pinned decoder untouched. Attach the original packet buffer
+    # to its owning movie so two simultaneous clips cannot share stale bytes.
+    set(smk_file "${SMACK_SOURCE}/smack.c")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${smk_file}")
+    file(READ "${smk_file}" decoder)
+    foreach(needle IN ITEMS "    uint32_t *frame_sizes;" "    free(s->frame_sizes);"
+            "        s->started = 1;" "read_exact_at(s->fd, s->frame_offsets[fidx],")
+      string(FIND "${decoder}" "${needle}" found)
+      if(found LESS 0)
+        message(FATAL_ERROR "Unexpected packet layout in the pinned decoder")
+      endif()
+    endforeach()
+    string(REPLACE "    uint32_t *frame_sizes;"
+                   "    onh_packets_t packets;\n    uint32_t *frame_sizes;" decoder "${decoder}")
+    string(REPLACE "    free(s->frame_sizes);"
+                   "    onh_discard_packets(&s->packets);\n    free(s->frame_sizes);" decoder "${decoder}")
+    string(REPLACE "        s->started = 1;" [=[        if (!g->FrameNum && s->frames > 1)
+            onh_prepare_packets(&s->packets, s->fd, s->frame_offsets, s->frame_sizes, s->stored_frames);
+        s->started = 1;]=] decoder "${decoder}")
+    string(REPLACE "read_exact_at(s->fd, s->frame_offsets[fidx],"
+                   "onh_read_packet(&s->packets, s->fd, s->frame_offsets[fidx]," decoder "${decoder}")
+    file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/private-onh/onh_smack.c" CONTENT "${decoder}" @ONLY)
+    string(REPLACE "#include \"smack.c\""
+                   "#include \"movie_packets.h\"\n#include \"onh_smack.c\"\n#include \"movie_clock.h\"\n#include \"presentation.h\""
+                   source "${source}")
+    string(REPLACE "read_exact_at(s->fd, s->frame_offsets[i],"
+                   "onh_read_packet(&s->packets, s->fd, s->frame_offsets[i]," source "${source}")
+    string(REPLACE "    smk_DoFrame();" "    smk_DoFrame();\n    onh_movie_decoded(handle);" source "${source}")
+    string(REPLACE "{ smk_Wait();" "{ onh_movie_wait();" source "${source}")
+    string(REPLACE "    g->FrameNum = requested - 1;" [=[    onh_clocks[g->slot].sought = 1;
+    g->FrameNum = requested - 1;]=] source "${source}")
     string(REPLACE "    smk_Open();" [=[    smk_Open();
     if (g_eax) {
         extern void onh_audio_stream_source(int, int64_t);
         smk_guest_t *opened = NULL;
         smk_state_t *state = smk_from_guest(g_eax, &opened);
+        if (state) {
+            onh_clocks[opened->slot] = (onh_movie_clock_t){0};
+            if (nh_presenter && nh_presenter->movie)
+                onh_prepare_movie(g_eax, state->base_off, state->frames, state->width, state->height);
+        }
         if (state) for (int i = 0; i < 7; ++i)
             if (state->astream[i] >= 0) onh_audio_stream_source(state->astream[i], state->base_off);
     }]=] source "${source}")
@@ -267,7 +309,7 @@ if(TARGET OpenNeverhood AND NOT ONH_KIT_ONLY AND BUILD_TESTING AND (MINGW OR CMA
       "-Wl,--wrap=clock_gettime64" "-Wl,--wrap=nanosleep64")
   endif()
   foreach(symbol IN ITEMS nh_main hle_handle_alloc hle_handle_close
-          clock_gettime usleep nanosleep SDL_OpenAudioDevice
+          clock_gettime usleep nanosleep onh_movie_sample_ns SDL_OpenAudioDevice
           SDL_PauseAudioDevice SDL_GetPerformanceCounter SDL_GetPerformanceFrequency)
     target_link_options(onh_session PRIVATE "-Wl,--wrap=${symbol}")
   endforeach()

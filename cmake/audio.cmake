@@ -108,6 +108,15 @@ int hle_audio_stream_queued]=])
             acc[2 * f] += left / 32768.0f * g_stream[i].gain;
             acc[2 * f + 1] += right / 32768.0f * g_stream[i].gain;]=])
   string(APPEND source [=[
+/* Source samples actually removed from the stream, excluding silence. */
+uint64_t onh_audio_played_ns(int id) {
+    if (id < 0 || id >= MAX_STREAMS) return 0;
+    pthread_mutex_lock(&g_mix);
+    uint32_t frames = g_stream[id].rd;
+    int rate = g_stream[id].used ? g_stream[id].rate : 0;
+    pthread_mutex_unlock(&g_mix);
+    return rate > 0 ? (uint64_t)frames * 1000000000u / (unsigned)rate : 0;
+}
 static uint32_t (*movie_at)(int64_t);
 void onh_audio_catalog(uint32_t (*lookup)(int64_t)) { movie_at = lookup; }
 void onh_audio_stream_source(int id, int64_t offset) {
@@ -115,8 +124,11 @@ void onh_audio_stream_source(int id, int64_t offset) {
     uint32_t key = movie_at(offset);
     pthread_mutex_lock(&onh_writer);
     pthread_mutex_lock(&g_mix);
-    if (g_stream[id].used) onh_sound_select_movie(g_stream[id].sound, key);
+    OnhSound *sound = g_stream[id].used ? g_stream[id].sound : NULL;
     pthread_mutex_unlock(&g_mix);
+    /* The writer lock keeps the stream alive. Selection and prefetch touch
+     * only producer state, so a cold pack cannot block the mix callback. */
+    onh_sound_select_movie(sound, key);
     pthread_mutex_unlock(&onh_writer);
 }
 void onh_audio_summary(void) {

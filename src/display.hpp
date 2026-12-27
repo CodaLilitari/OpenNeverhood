@@ -12,6 +12,7 @@
 #include <deque>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <iostream>
 #include <memory>
 #include <stdexcept>
@@ -96,7 +97,93 @@ class Avi {
     std::ifstream file;
     std::vector<Packet> frames;
     std::vector<unsigned> continuations;
-    std::vector<Byte> buffer;
+    // Only the live player and sequential verifier opt into read-ahead.
+    // Keep two bounded runs of compressed data. SDL, JPEG decoding and
+    // composition all stay on the presentation thread.
+    struct Run {
+        unsigned first{}, next{};
+        std::vector<Byte> bytes;
+        bool holds(unsigned i) const { return i >= first && i < next; }
+    };
+    bool streaming{};
+    Run current;
+    std::future<Run> pending;
+
+    Run read_run(unsigned index, bool sequential) {
+        auto begin = frames[index].pos-8;
+        auto end = frames[index].pos+frames[index].size;
+        unsigned next = index+1;
+        // Oversized individual packets stay on their own. The byte limit
+        // includes interleaved chunks and padding between adjacent frames.
+        while (sequential && next < frames.size() && next-index < 24) {
+            auto stop = frames[next].pos+frames[next].size;
+            if (stop-begin > 6*1024*1024) break;
+            end = stop;
+            ++next;
+        }
+        Run run{index,next,{}};
+        run.bytes.resize(size_t(end-begin));
+        file.clear();
+        file.seekg(begin);
+        if (!file.read(reinterpret_cast<char *>(run.bytes.data()), end-begin))
+            run.bytes.clear();
+        return run;
+    }
+
+    const Byte *packet_data(unsigned index) {
+        if (!current.holds(index)) {
+            bool sequential = index == current.next;
+            // At most one job owns the file. Join it even on a seek.
+            if (pending.valid()) current = pending.get();
+            if (!current.holds(index)) current = read_run(index, streaming && sequential);
+        }
+        if (current.bytes.empty()) return nullptr;
+        if (streaming && !pending.valid() && current.next < frames.size() &&
+            current.next-current.first > 1) {
+            pending = std::async(std::launch::async | std::launch::deferred,
+                                 [this, next=current.next] { return read_run(next,true); });
+        }
+        return current.bytes.data() + (frames[index].pos - frames[current.first].pos);
+    }
+
+    // FFmpeg writes an idx1 immediately after movi. Read one small table
+    // instead of seeking over every interleaved audio and video packet.
+    // Accept only a complete, contiguous list relative to the movi tag.
+    // Other layouts (including AVIX continuations) use the RIFF walk.
+    bool indexed(std::streamoff start, std::streamoff end, std::streamoff limit) {
+        auto table = end + ((end-start)&1);
+        if (table+8 > limit) return false;
+        file.seekg(table);
+        if (read_text(file,4) != "idx1") return false;
+        auto bytes = read_le(file,4);
+        if (!bytes || bytes%16 || bytes/16 > 40000 || table+8+bytes > limit) return false;
+        std::vector<Packet> found;
+        auto next = start+4;
+        for (unsigned i = 0; i < bytes/16; ++i) {
+            auto type = read_text(file,4);
+            read_le(file,4); // flags
+            auto offset = read_le(file,4);
+            auto size = read_le(file,4);
+            if (start+offset != next || next+8+size > end) return false;
+            if (type == "00dc" || type == "00db") {
+                if (!size || size > 16*1024*1024 || frames.size()+found.size() >= 20000)
+                    return false;
+                found.push_back({next+8,size});
+            } else if (type != "01wb") return false;
+            next += 8LL+size+(size&1);
+        }
+        // The first form of an OpenDML movie may end in per-stream indexes.
+        for (int i = 0; i < 2 && next+8 <= end; ++i) {
+            file.seekg(next);
+            auto type = read_text(file,4);
+            if (type != "ix00" && type != "ix01") return false;
+            auto size = read_le(file,4);
+            next += 8LL+size+(size&1);
+        }
+        if (next != end || found.empty()) return false;
+        frames.insert(frames.end(), found.begin(), found.end());
+        return true;
+    }
     void visit(std::streamoff end, unsigned depth, bool media) {
         if (depth > 4) throw std::runtime_error("Nested AVI chunk");
         while (file && file.tellg() >= 0 && std::streamoff(file.tellg()) + 8 <= end) {
@@ -106,8 +193,14 @@ class Avi {
             if (start+size > end) throw std::runtime_error("Invalid AVI chunk");
             if (type == "LIST" && size >= 4) {
                 auto kind = read_text(file,4);
-                if (kind == "movi" || kind == "rec ")
+                if (kind == "movi" && indexed(start, start+size, end)) {
+                    file.seekg(start+size+(size&1));
+                    continue;
+                }
+                if (kind == "movi" || kind == "rec ") {
+                    file.seekg(start+4);
                     visit(start+size, depth+1, true);
+                }
             } else if (media && (type == "00dc" || type == "00db") && size) {
                 if (size > 16*1024*1024 || frames.size() >= 20000)
                     throw std::runtime_error("Invalid MJPEG packet");
@@ -136,16 +229,26 @@ public:
         }
         if (frames.empty()) throw std::runtime_error("Empty AVI");
     }
+    ~Avi() {
+        if (pending.valid()) pending.wait();
+    }
+    void start_playback() {
+        if (streaming) return;
+        current = read_run(0,true);
+        streaming = true;
+    }
     const std::vector<unsigned> &splits() const { return continuations; }
     size_t count() const { return frames.size(); }
     bool frame(unsigned index, int w, int h, Picture &p) {
         if (index >= frames.size()) return false;
         auto packet = frames[index];
-        file.clear();
-        file.seekg(packet.pos);
-        buffer.resize(packet.size);
-        if (!file.read(reinterpret_cast<char *>(buffer.data()), packet.size)) return false;
-        return p.decode(SDL_RWFromConstMem(buffer.data(), int(buffer.size())), w, h);
+        const Byte *data = packet_data(index);
+        if (!data) return false;
+        // The table is an optimization. Check the actual chunk at use time.
+        U32 size = U32(data[4]) | U32(data[5])<<8 | U32(data[6])<<16 | U32(data[7])<<24;
+        if (size != packet.size || (std::memcmp(data,"00dc",4) && std::memcmp(data,"00db",4)))
+            return false;
+        return p.decode(SDL_RWFromConstMem(data+8, int(size)), w, h);
     }
 };
 

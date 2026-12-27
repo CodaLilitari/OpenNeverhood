@@ -5,9 +5,37 @@
 
 using namespace onh::display;
 
+static void movie_frames(const fs::path &root) {
+    for (const char *name : {"wrong-tag.avi", "wrong-size.avi"}) {
+        Avi changed(root / name);
+        Picture p;
+        changed.start_playback();
+        if (!changed.frame(0,3,2,p) || changed.frame(1,3,2,p))
+            throw std::runtime_error("Stale index overrode the packet header");
+    }
+    for (const char *name : {"ordered.avi", "stale.avi", "split.avi"}) {
+        Avi film(root / name);
+        film.start_playback();
+        if (film.count() != 47 || (std::string(name) == "split.avi" && film.splits() != std::vector<unsigned>{31}))
+            throw std::runtime_error("Lost indexed or continuation frames");
+        Picture picture;
+        auto check = [&](unsigned i) {
+            if (!film.frame(i, 3, 2, picture) || picture.pixels.front() != rgb(i, 11, 49) ||
+                picture.pixels.back() != rgb(i+2, 12, 49))
+                throw std::runtime_error("Wrong movie packet at frame " + std::to_string(i));
+        };
+        // Seek while a forward read is pending, then restart from zero.
+        for (unsigned i : {0, 1, 40, 2, 3, 0}) check(i);
+        for (unsigned i = 0; i < 47; ++i) check(i);
+        for (unsigned i : {0, 2, 2, 40, 30, 31, 1, 46}) check(i);
+        if (film.frame(47, 3, 2, picture)) throw std::runtime_error("Accepted past-end frame");
+    }
+}
+
 int main(int argc, char **argv) try {
     if (argc!=2) return 64;
     SDL_SetMainReady();
+    movie_frames(argv[1]);
     NhPresenter presenter{};
     init_presenter(presenter, argv[1], onh::Archive{});
     constexpr int w=16,h=16,pitch=19;

@@ -76,6 +76,7 @@ static void movies(const onh::Archive &game, const fs::path &root, bool all) {
         clip.w=w; clip.h=h; clip.key=id;
         clip.film=std::make_unique<Avi>(root/"movies"/(id+".avi"));
         require(clip.film->count()==count,"Packet count mismatch "+id);
+        if (all) clip.film->start_playback();
         for (unsigned split : clip.film->splits()) {
             require(split>0 && split<count && clip.film->frame(split-1,w*4,h*4,pic)
                     && clip.film->frame(split,w*4,h*4,pic), "OpenDML continuation "+id);

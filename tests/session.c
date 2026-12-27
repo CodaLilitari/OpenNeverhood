@@ -17,6 +17,8 @@
 extern int __real_nh_main(int, char **, const NhPresenter *);
 extern void onh_test_audio(uint64_t *, uint64_t *, uint64_t *);
 extern void onh_test_levels(unsigned *, uint64_t *);
+extern void onh_test_stall(unsigned milliseconds);
+extern void onh_test_suspend(unsigned milliseconds);
 static NhPresenter base;
 static unsigned frame, next = 1;
 static uint32_t last_frame, length, last_handle;
@@ -122,6 +124,10 @@ static int frame_ready(const uint8_t *px, int pitch, int w, int h,
             fflush(stdout);
         } else if (n == 1 && (!strcmp(op, "grab") || !strcmp(op, "original"))) {
             emit(px,pitch,w,h,hd && op[0] == 'g' ? out : NULL,pal);
+        } else if (n == 2 && !strcmp(op, "stall") && a && a <= 5000) {
+            onh_test_stall(a);
+        } else if (n == 2 && !strcmp(op, "suspend") && a && a <= 5000) {
+            onh_test_suspend(a);
         } else if (n == 2 && !strcmp(op, "step") && a && a <= 1000000 && a <= UINT32_MAX-frame) {
             next = frame + a;
             return hd;

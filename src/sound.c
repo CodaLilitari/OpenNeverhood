@@ -172,6 +172,32 @@ OnhSound *onh_sound_create(uint32_t capacity, int rate, int channels, int bits, 
 
 void onh_sound_free(OnhSound *b) { free(b); }
 
+/* The pack is mapped, so even a matching stream can otherwise block the
+ * movie loop whenever verification reaches another page. Hint only the
+ * selected track (CRC table, reference PCM and restored samples) before
+ * playback starts. The checked layout bounds these offsets. No copy, pin
+ * or dependency on the hint succeeding. */
+static void prefetch_movie(const Track *t) {
+    size_t end = t + 1 == tracks + ntracks ? length : t[1].offset;
+    size_t bytes = end - t->offset;
+    if (bytes > 32u * 1024 * 1024) return;
+#ifdef _WIN32
+    /* Older MinGW headers target Windows 7. Keep the optimization optional. */
+    typedef struct { void *address; SIZE_T bytes; } Range;
+    typedef BOOL (WINAPI *Prefetch)(HANDLE, ULONG_PTR, Range *, ULONG);
+    Prefetch hint = (Prefetch)(void *)GetProcAddress(GetModuleHandleW(L"kernel32.dll"),
+                                                      "PrefetchVirtualMemory");
+    Range range = {(void *)(data + t->offset), bytes};
+    if (hint) hint(GetCurrentProcess(), 1, &range, 0);
+#elif defined(MADV_WILLNEED)
+    long page = sysconf(_SC_PAGESIZE);
+    if (page > 0) {
+        size_t start = t->offset - t->offset % (size_t)page;
+        madvise((void *)(data + start), end - start, MADV_WILLNEED);
+    }
+#endif
+}
+
 /* Different films can share the same first seconds of audio. Resolve the
  * original movie at open time. Keep checking every sample and block. */
 void onh_sound_select_movie(OnhSound *b, uint32_t id) {
@@ -184,6 +210,7 @@ void onh_sound_select_movie(OnhSound *b, uint32_t id) {
         const Track *t = &tracks[i];
         if (t->kind == 'V' && t->id == id && t->rate == b->rate) {
             b->expected = b->last = t;
+            prefetch_movie(t);
             return;
         }
     }
