@@ -1,0 +1,50 @@
+OpenNeverhood    /    Windows x64 preview
+==========================================
+
+This download contains a launcher, the host, build tools and three HD recipes.
+Bring your own unmodified September 1996 US Windows copy of The Neverhood.
+
+1. Extract the entire ZIP to a short, writable directory outside Git.
+   Keep OpenNeverhood.exe and its app directory together. Do not run from the ZIP.
+2. Open OpenNeverhood.exe. Drop your BIN, single-track CUE, ISO, or ZIP with
+   one BIN or ISO. You can also select a mounted CD or a folder containing
+   NHC.EXE and A.BLB, C.BLB, HD.BLB, I.BLB, M.BLB, S.BLB and T.BLB.
+3. Choose Set up and play. Allow 1.1 GiB free. Setup verifies all eight files,
+   translates your program, builds a private player and checks the opening.
+   Your files stay on this PC. No internet connection is needed for this step.
+4. Use the mouse. Space skips some movies. Escape opens the game menu.
+   F11 switches fullscreen. F12 cycles scaling modes.
+5. After leaving the game, choose Make HD packs to add enhancements. The
+   artwork, movies and sound are independent. You can return to Original
+   from the launcher at any time without changing your saves.
+
+Making the optional packs
+-------------------------
+Choose CPU or an NVIDIA GPU with a suitable CUDA driver. A full set needs
+about 35 to 40 GiB free and a first download of about 3.5 to 6.1 GiB.
+The launcher asks before downloading tools, source and weights. The computer
+does the rendering. Sound and movies can take days on CPU.
+Start with Artwork if unsure. Use Stop after this step and wait for it to
+finish. Reopen the same recipe to continue. Keep your settings consistent.
+
+Data, updates and recovery
+--------------------------
+OpenNeverhood Data sits next to the launcher. Back up its Saves folder.
+Keep the copies, Workshop and HD directories private. Do not distribute the
+originals, generated code, local player, recordings or graphics.
+To update, extract a new ZIP separately. Keep the old installation until
+you have verified the new copy. Rebuild can reuse previously imported files.
+Verify files checks your originals and any installed HD packs. Reading the
+full set can take several minutes.
+For a different library, use OpenNeverhood.exe --library "D:\Games\My copy".
+Read setup.log or last-game.log in your data folder if a step fails.
+
+This is an unsigned community preview for Windows 10/11 x64 with .NET
+Framework 4.8. It is independent of the original developers and publishers.
+Third-party notices are in app/licenses, app/pc, app/cc and app/python.
+The app uses parts of FreeType, HarfBuzz and software from the Independent
+JPEG Group. LLVM-MinGW wrappers copyright 2018 Martin Storsjo.
+OpenNeverhood is developed by Andrei Kiralv with AI collaborators.
+See app/licenses/NOTICE, LICENSE and LICENSE-ADDENDUM.md.
+
+https://github.com/CodaLilitari/OpenNeverhood

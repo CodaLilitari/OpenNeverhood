@@ -1,5 +1,7 @@
 # Building from an owner-supplied disc
 
+For the Windows launcher, see [one-time setup](windows.md) or [building the portable ZIP](windows.md#building-the-zip). The steps here build the complete player for local development.
+
 Choose an external workspace. Give OpenNeverhood, the [lab](https://github.com/CodaLilitari/neverhood-pcrecomp-lab), and [PCRecomp](https://github.com/sp00nznet/pcrecomp) their own sibling checkouts. Keep builds, caches, local media and user data in sibling directories outside those checkouts. Don't distribute a game build or generated translation.
 
 ## Core and native media reader
@@ -83,7 +85,8 @@ cmake -S "$src" -B win "${options[@]}" \
   -DSDL_PREFIX="$PWD/mingw64" \
   -DCMAKE_C_FLAGS="-O1 -fwrapv -fno-strict-aliasing"
 cmake --build win --target OpenNeverhood verify_calls onh_parity onh_assets \
-  onh_verify_hd onh_compositor onh_archive_test onh_saves onh_seeks --parallel 1
+  onh_verify_hd onh_compositor onh_archive_test onh_saves onh_seeks \
+  onh_scaler onh_sound_test --parallel 1
 mkdir -p play
 cp win/OpenNeverhood.exe mingw64/bin/SDL2{,_ttf,_image}.dll play/
 cp "$(x86_64-w64-mingw32-gcc-posix -print-file-name=libwinpthread-1.dll)" play/

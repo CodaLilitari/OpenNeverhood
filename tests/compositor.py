@@ -19,9 +19,9 @@ def png(path, width, height, pixel):
                      + chunk(b"IDAT", zlib.compress(data)) + chunk(b"IEND", b""))
 
 
-def marker(width, height, offset, palette, name, samples):
+def marker(width, height, offset, palette, name, samples, x=0, y=0):
     return (struct.pack("<HHQHBB", width, height, offset, palette, len(name), 1)
-            + name + struct.pack("<HH8s", 0, 0, samples))
+            + name + struct.pack("<HH8s", x, y, samples))
 
 
 def fixture(root):
@@ -43,10 +43,40 @@ def fixture(root):
     # row can identify the room even with the actual animation absent.
     partial = bg[226:234] + bg[242:246] + bytes([111]) + bg[247:250]
     packed = backdrop + sprite + b"\xff"*len(sprite)
-    (art / "raster.bin").write_bytes(packed + palette + partial + b"\xff"*len(partial))
+    layers = packed + palette + partial + b"\xff"*len(partial)
+    door = bytes(100 + i for i in range(12*12))
+    sample = (struct.pack("<HHQHBB", 12, 12, len(layers), 1024, 3, 2) + b"S-D" +
+              struct.pack("<HH8s", 0, 0, door[:8]) +
+              struct.pack("<HH8s", 0, 4, door[48:56]))
+    # One 3 by 7 sheet. Distinct tiles make an accidental read from the
+    # previous row, next column, or original placement coordinates visible.
+    sheet = bytearray(96 * 224)
+    index = bytearray(16 * len(sheet))
+    for tile in range(21):
+        for y in range(10, 22):
+            for x in range(8, 24):
+                u, v = tile % 3 * 32 + x, tile // 3 * 32 + y
+                ink = 101 + 2*tile + x-8 + 3*(y-10)
+                sheet[v*96+u] = ink
+                for k in range(2):
+                    for j in range(2):
+                        start = 4*((v*2+k)*192 + 2*u+j)
+                        other = ink+1 if j else ink-1
+                        if x == (23 if j else 8):
+                            other = 0
+                        index[start:start+4] = bytes([ink, other, 107, 255])
+    (base / "I-FD.idx").write_bytes(index)
+    data = layers + palette + door + b"\xff"*len(door)
+    # The last tile can also vote for a mostly offscreen sheet. A black
+    # backdrop must never let that larger rectangle become a scene layer.
+    last = 202*96 + 72
+    (art / "raster.bin").write_bytes(data + sheet + b"\xff"*len(sheet))
     (art / "placements.bin").write_bytes(b"ONHP\x01\0\0\0" +
                                        marker(16, 16, 0, 1024, b"I-B", bg[:8]) +
-                                       marker(8, 2, len(packed), 1024, b"S-A", partial[:8]))
+                                       marker(8, 2, len(packed), 1024, b"S-A", partial[:8]) +
+                                       sample + marker(96, 224, len(data), 0, b"I-FD",
+                                                        sheet[last:last+8], 72, 202))
+    png(base / "S-D.png", 24, 24, lambda x, y: (16+x, 65, 209, 255))
     png(base / "S-A.png", 16, 4, lambda x, y: (195, 35, 45, 255))
     # Three pixels wide. Horizontal spans cannot identify this sprite.
     (art / "vertical.bin").write_bytes(b"ONHV\x01\0\0\0" +

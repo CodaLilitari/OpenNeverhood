@@ -106,6 +106,11 @@ def run_part(args, root, part, seed):
            f"{name} final frame disagrees with presentation log")
     counters["reused"] = data["video"]["reused"]
     counters["composites"] = data["video"]["composites"]
+    counters["sound"] = data["sound"]
+    for channel in ("stream", "buffer"):
+        expect(not data["sound"][channel]["bad"], f"{name} corrupt sound block in {channel}")
+    counters["guest_handles"] = data["guest_handles"]
+    expect(not data["guest_handles"]["failed"], f"{name} guest handle allocation failed")
     if args.hd:
         expect(counters["presented"] == game.frame, f"{name} missed HD frames")
         expect(counters["scenes"] + counters["movies"] > 0, f"{name} no HD replacements")
@@ -125,7 +130,7 @@ def main():
     parser.add_argument("manifest", type=Path)
     parser.add_argument("--hd", type=Path)
     parser.add_argument("--trace-hd", action="store_true",
-                        help="log each placement locally for room-colour review")
+                        help="log placements, first sound matches and missing audio locally")
     parser.add_argument("--timeout", type=float, default=300, help="seconds per checkpoint")
     args = parser.parse_args()
     parts = plan(args.manifest)

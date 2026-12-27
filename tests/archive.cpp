@@ -20,6 +20,23 @@ template<class F> static void invalid(F action, const char *name) {
     throw std::runtime_error(name);
 }
 
+static void sound() {
+    Entry e{};
+    e.type = 7;
+    invalid([&]{ sound_pcm({1},e); }, "missing sound extension");
+    e.extra = 1;
+    e.extra_byte = 6;
+    expect(sound_pcm({255,2,255,128},e) == Bytes({192,255,64,0,0,0,0,224}), "signed delta");
+    e.type = 8;
+    e.extra_byte = 8;
+    expect(sound_pcm({127,1,127,1},e) == Bytes({0,127,0,128,0,255,0,0}), "modular sum");
+    e.extra_byte = 255;
+    expect(sound_pcm({1,2},e) == Bytes({1,2}), "raw PCM");
+    invalid([&]{ sound_pcm({1},e); }, "odd PCM");
+    e.extra_byte = 9;
+    invalid([&]{ sound_pcm({1},e); }, "invalid shift");
+}
+
 static void bitmaps() {
     Bytes aligned = {22,0, 3,0, 2,0, 252,255, 5,0, 0,1,2,123, 9,8,7,211};
     auto b = bitmap(aligned);
@@ -119,7 +136,8 @@ int main() try {
     bitmaps();
     animations();
     banks();
-    std::cout << "PASS bitmap, animation, archive and redirect fixtures\n";
+    sound();
+    std::cout << "PASS bitmap, animation, sound, archive and redirect fixtures\n";
 } catch (const std::exception &e) {
     std::cerr << "FAIL " << e.what() << '\n';
     return 1;

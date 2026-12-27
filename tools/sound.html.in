@@ -1,0 +1,182 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; media-src file: 'self'; base-uri 'none'">
+<title>OpenNeverhood · Listening room</title>
+<style>
+:root{color-scheme:dark;--ivory:#fff2df;--peach:#ffbc79;--gold:#ffdd89;--soft:#d8bfae;--edge:#60493e;--paper:#251b18;--ink:#171011}
+*{box-sizing:border-box}body{margin:0;color:var(--ivory);background:radial-gradient(ellipse at 5% -36%,#723b2b,transparent 65%),#1d1615;font:16px/1.45 system-ui,Segoe UI,sans-serif;min-height:100vh}
+main{max-width:1320px;margin:auto;padding:clamp(16px,3vw,42px)}h1,p,h2{margin:0}
+h1{font:600 clamp(32px,4.5vw,62px)/1.15 Georgia,serif;letter-spacing:-.035em;margin:.22em 0}
+h2{font:600 clamp(23px,3vw,40px)/1.25 ui-monospace,Consolas,monospace;margin:.12em 0}
+header,nav,.row,.tools,.tabs,.controls,.clock{display:flex;align-items:center;gap:9px;flex-wrap:wrap}
+header,.tools,.clock{justify-content:space-between}header{margin-bottom:26px}
+.brand{font-weight:750;color:var(--peach);letter-spacing:.09em;text-transform:uppercase;font-size:.78rem}
+.accent{color:var(--gold)}p,.soft,small{color:var(--soft)}.badge{padding:.5em 1em;border:1px solid var(--edge);border-radius:100px;font-size:.9rem}
+.grid{display:grid;grid-template-columns:minmax(280px,.88fr) minmax(0,1.9fr);gap:clamp(14px,2vw,28px);align-items:start}
+aside,article{background:#261c19ed;border:1px solid var(--edge);border-radius:20px;padding:clamp(13px,2vw,28px)}
+aside{padding:16px;display:grid;gap:14px}article{box-shadow:0 18px 38px #11090940}
+button,input{font:inherit;accent-color:var(--peach)}
+button,a{cursor:pointer}button,input[type=search]{padding:.55em .9em;border-radius:10px;color:inherit;border:1px solid var(--edge);background:#3a2823}
+button:hover{background:#53362b}button:disabled{opacity:.5;cursor:default}button[aria-pressed=true],#play{background:var(--peach);border-color:var(--peach);color:var(--ink);font-weight:700}
+:focus-visible{outline:3px solid #ffe07e;outline-offset:3px}
+input[type=search]{width:100%;background:var(--ink)}nav{gap:6px}nav button{font-size:.82rem;padding:.5em .65em}
+#list{overflow:auto;height:clamp(230px,53vh,640px);padding:3px;scrollbar-color:#986242 #281e1c}
+#list button{margin-bottom:4px;display:flex;align-items:center;justify-content:space-between;gap:7px;white-space:nowrap;width:100%;padding:11px 10px;border:1px solid transparent;background:none;font:14px ui-monospace,Consolas,monospace}
+#list button:hover{background:#382623}#list button[aria-current=true]{border-color:var(--peach);color:var(--peach);background:#4b3026}
+.tabs{margin:23px 0 15px;display:grid;grid-template-columns:1fr 1fr}.tabs button{font-size:1rem;text-align:left;padding:12px 15px}.tabs span{display:block;margin-top:4px;font:400 .85rem system-ui}
+#graphic{margin:15px 0 8px;background:#180f10;border-radius:12px;overflow:hidden;position:relative}
+canvas{width:100%;height:148px;display:block}input[type=range]{width:100%;margin:0;cursor:pointer}
+.clock{color:var(--soft);font:14px ui-monospace,Consolas,monospace;margin-top:5px}.controls{margin:20px 0 15px}
+#play{min-width:106px}#volume{width:100px}#loop{margin-right:auto}
+dl{display:grid;grid-template-columns:1fr 1fr 1fr;gap:14px;margin:22px 0;border-block:1px solid var(--edge);padding:18px 0}
+dt{color:var(--soft);font-size:.85rem}dd{margin:5px 0 0;font-weight:600;font-variant-numeric:tabular-nums}
+a{color:var(--peach)}footer{margin-top:19px;font-size:.91em}kbd{border:1px solid #896a5b;border-radius:4px;padding:.1em .38em}
+#notice{font-size:.9em;color:var(--gold);min-height:1.4em}#intro{max-width:56ch}
+@media(max-width:810px){.grid{display:flex;flex-direction:column-reverse}article,aside{width:100%}#list{height:225px}.badge{display:none}canvas{height:99px}}
+@media(max-width:480px){.tabs button{padding:.55em;font-size:.9em}.tabs span{font-size:.73rem}#volume{width:62px}dd,dt{font-size:.77rem}.controls{gap:5px}.controls button{padding:10px}#play{min-width:73px}}
+</style>
+</head>
+<body><main>
+<header><div><div class="brand">OpenNeverhood</div><h1>Listening room</h1>
+<p id="intro">Hear the original disc and the restored master side by side. Switch versions while a recording plays to compare the same moment.</p></div>
+<div id="total" class="badge"></div></header>
+<div class="grid">
+<aside aria-label="Local recordings">
+<nav aria-label="Filter tracks"><button data-kind="">All</button><button data-kind="S">Sounds</button><button data-kind="M">Music</button><button data-kind="V">Movies</button></nav>
+<input type="search" id="query" placeholder="Find a resource ID" aria-label="Find a resource ID" autocomplete="off">
+<div class="tools"><small id="count"></small><button id="reset">Clear filters</button></div>
+<div id="list" aria-label="Track list"></div>
+</aside>
+<article>
+<div class="tools"><div id="kind" class="brand"></div><div class="row"><button id="prev" aria-label="Previous track">←</button><button id="next" aria-label="Next track">→</button></div></div>
+<h2 id="key"></h2><p id="desc"></p>
+<div class="tabs" aria-label="Audio version">
+<button id="a">A · Original disc<span id="rate"></span></button>
+<button id="b">B · Restored master<span>48 kHz · 24-bit mono</span></button></div>
+<div id="graphic"><canvas aria-hidden="true"></canvas></div>
+<input id="seek" type="range" min="0" max="1" value="0" step="any" aria-label="Position">
+<div class="clock"><span id="here">0:00</span><span id="end"></span></div>
+<div class="controls"><button id="play">Play</button><button id="begin">Restart</button><button id="loop" aria-pressed="false">Loop</button>
+<label for="volume">Level</label><input id="volume" type="range" min="0" max="1" value=".75" step=".01"></div>
+<p role="status" id="notice"></p>
+<dl><div><dt>Original frames</dt><dd id="frames"></dd></div><div><dt>Level change</dt><dd id="level"></dd></div><div><dt>Master peak</dt><dd id="peak"></dd></div></dl>
+<div class="tools"><a id="disc" href="#">Original WAV</a><a id="permalink" href="#">Link to selection</a><a id="master" href="#">Master WAV</a></div>
+<footer><p>Press <kbd>A</kbd> or <kbd>B</kbd> to change versions, <kbd>Space</kbd> to play or pause and <kbd>L</kbd> to loop. Both sides use the same volume.</p></footer>
+</article>
+</div>
+<footer><p>These local files belong with your copy of the game. Keep the folders together. The player uses a separate 44.1 kHz copy to follow the original game clock. Waveforms follow the selected recording. Each peak is measured on the 48 kHz master.</p></footer>
+</main>
+<script>
+"use strict";
+const library=__LIBRARY__;
+const $=id=>document.getElementById(id);
+const kinds={S:"Sound effect or voice", M:"Music", V:"Movie soundtrack"};
+const audio=[new Audio(),new Audio()];
+const canvas=document.querySelector("canvas"), ctx=canvas.getContext("2d");
+let version=1,group="",track=null,results=[],loop=false,ticket=0,pendingTime=0;
+const time=t=>Math.floor(t/60)+":"+Math.floor(t%60).toString().padStart(2,"0")+"."+Math.floor(100*t%100).toString().padStart(2,"0");
+const pressed=(el,v)=>el.setAttribute("aria-pressed",String(v));
+function redraw(){
+  if(!track)return;
+  const dpr=Math.min(devicePixelRatio||1,2),w=canvas.clientWidth,h=canvas.clientHeight;
+  if(canvas.width!==Math.round(w*dpr)||canvas.height!==Math.round(h*dpr)){canvas.width=w*dpr;canvas.height=h*dpr;}
+  ctx.setTransform(dpr,0,0,dpr,0,0);ctx.clearRect(0,0,w,h);
+  const bars=atob(version ? track.restored:track.source),step=w/bars.length;
+  const x=w*Number($("seek").value);
+  for(let i=0;i<bars.length;i++){
+    const size=Math.max(1,Math.sqrt(bars.charCodeAt(i)/255)*(h-24));
+    ctx.fillStyle=i*step<=x?"#ffbc79":(version?"#b17958":"#afa39c");
+    ctx.fillRect(i*step,(h-size)/2,Math.max(1,step*.78),size);
+  }
+  ctx.fillStyle="#fff1dc";ctx.fillRect(x,5,1.5,h-10);
+}
+function progress(t){
+  $("seek").value=Math.min(1,t/track.seconds);$("here").textContent=time(t);
+  $("seek").setAttribute("aria-valuetext",time(t));redraw();
+}
+function start(){
+  const player=audio[version],request=++ticket;
+  $("notice").textContent="";
+  if(player.ended||pendingTime>=track.seconds)pendingTime=0;
+  if(player.readyState>0)player.currentTime=pendingTime;
+  player.play().catch(()=>{if(request===ticket)$("notice").textContent="Playback failed. Open the WAV link below to check the local file."});
+}
+function flip(v){
+  if(v===version)return;
+  const current=audio[version],resume=!current.paused;
+  pendingTime=current.readyState ? current.currentTime:pendingTime;
+  ++ticket;current.pause();version=v;
+  if(audio[v].readyState)audio[v].currentTime=pendingTime;
+  pressed($("a"),!v);pressed($("b"),!!v);progress(pendingTime);
+  $("play").textContent="Play"; if(resume)start();
+}
+function select(row){
+  ++ticket;track=row;pendingTime=0;
+  audio.forEach((a,i)=>{a.pause();a.preload="metadata";a.src=library.paths[i]+row.id+".wav";a.volume=Number($("volume").value);a.loop=loop;});
+  $("permalink").href="#"+row.id;
+  $("disc").href=audio[0].src;$("master").href=audio[1].src;
+  $("kind").textContent=kinds[row.id[0]];$("key").textContent=row.id;
+  $("desc").textContent=row.method==="resample"?"Timing preserved with high-quality resampling.":"Source audio with a level-controlled high-frequency layer.";
+  $("notice").textContent="";$("play").textContent="Play";$("end").textContent=time(row.seconds);
+  $("rate").textContent=row.rate.toLocaleString("en-US")+" Hz · mono";
+  $("frames").textContent=row.frames.toLocaleString("en-US");
+  $("level").textContent=(row.delta>0?"+":"")+row.delta.toFixed(2)+" LU";
+  $("peak").textContent=row.peak<=-199?"Silent":row.peak.toFixed(2)+" dBTP";
+  pressed($("a"),version===0);pressed($("b"),version===1);
+  progress(0);
+  for(const b of $("list").children)b.setAttribute("aria-current",String(b.dataset.id===row.id));
+  const active=$("list").querySelector('[aria-current="true"]');
+  if(active)$("list").scrollTop=active.offsetTop-$("list").offsetTop-$("list").clientHeight/2+active.clientHeight/2;
+}
+function filter(){
+  const term=$("query").value.trim().toUpperCase();
+  results=library.items.filter(r=>(!group||r.id[0]===group)&&r.id.includes(term));
+  $("list").replaceChildren();
+  for(const row of results){
+    const b=document.createElement("button"),span=document.createElement("span");
+    b.dataset.id=row.id;b.textContent=row.id;span.textContent=time(row.seconds);b.append(span);
+    b.onclick=()=>select(row);b.setAttribute("aria-current",String(row===track));$("list").append(b);
+  }
+  for(const b of document.querySelectorAll("[data-kind]"))pressed(b,b.dataset.kind===group);
+  $("count").textContent=results.length+" of "+library.items.length+" tracks";
+  $("prev").disabled=$("next").disabled=!results.length;
+  if(results.length&&!results.includes(track))select(results[0]);
+}
+for(const b of document.querySelectorAll("[data-kind]"))b.onclick=()=>{group=b.dataset.kind;filter()};
+$("reset").onclick=()=>{group="";$("query").value="";filter()};
+$("query").oninput=filter;
+function move(step){if(results.length)select(results[(results.indexOf(track)+step+results.length)%results.length])}
+$("prev").onclick=()=>move(-1);$("next").onclick=()=>move(1);
+$("a").onclick=()=>flip(0);$("b").onclick=()=>flip(1);
+$("play").onclick=()=>{const p=audio[version];if(p.paused)start();else{++ticket;p.pause()}};
+$("begin").onclick=()=>{pendingTime=0;audio[version].currentTime=0;progress(0)};
+$("loop").onclick=()=>{loop=!loop;for(const a of audio)a.loop=loop;pressed($("loop"),loop)};
+$("seek").oninput=()=>{pendingTime=Number($("seek").value)*track.seconds;audio[version].currentTime=pendingTime;progress(pendingTime)};
+$("volume").oninput=()=>{for(const a of audio)a.volume=Number($("volume").value)};
+audio.forEach((a,i)=>{
+  a.onloadedmetadata=()=>{if(i===version&&pendingTime>0)a.currentTime=pendingTime};
+  a.ontimeupdate=()=>{if(i===version&&a.readyState){pendingTime=a.currentTime;progress(pendingTime)}};
+  a.onplay=()=>{if(i===version)$("play").textContent="Pause"};
+  a.onpause=()=>{if(i===version)$("play").textContent="Play"};
+  a.onerror=()=>{if(i===version)$("notice").textContent="This local WAV could not be opened."};
+});
+document.addEventListener("keydown",e=>{
+  if(e.altKey||e.metaKey||e.ctrlKey||e.target.matches("input"))return;
+  const key=e.key.toLowerCase();
+  if(key==="a"||key==="b")flip(key==="b"?1:0);
+  if(key==="l")$("loop").click();
+  if(key===" "&&!e.target.matches("button,a")){e.preventDefault();$("play").click()}
+});
+window.addEventListener("resize",redraw);
+$("total").textContent=library.items.length+" recordings · "+Math.round(library.items.reduce((s,r)=>s+r.seconds,0)/60)+" min";
+const linked=()=>library.items.find(r=>r.id===location.hash.slice(1).toUpperCase());
+window.addEventListener("hashchange",()=>{
+  const item=linked();
+  if(!item||item===track)return;
+  $("query").value="";group="";filter();select(item);
+});
+track=linked()||library.items.find(r=>r.id===library.first);filter();select(track);
+</script></body></html>

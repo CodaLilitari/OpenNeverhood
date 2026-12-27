@@ -75,6 +75,15 @@ async def exercise(args):
             video = data["video"]
             check((await call("state"))["video"] == video == view["video"],
                   "Inconsistent presentation report")
+            handles = data["guest_handles"]
+            check(handles["opened"] > 0 and handles["closed"] > 0 and
+                  handles["opened"] - handles["closed"] == handles["live"] <= handles["peak"]
+                  and not handles["failed"], f"Unexpected handle counts {handles}")
+            sound = data["sound"]
+            check(sound == (await call("state"))["sound"], "Mixer advanced while paused")
+            check(not sound["buffer"]["bad"] and not sound["stream"]["bad"], "Damaged sound pack")
+            if sound["tracks"]:
+                check(hd and sound["buffer"]["changed"], f"No HD effect reached the mixer {sound}")
             check(video["errors"] == 0, "Presenter reported an error")
             if hd:
                 check(video["kind"] == "scene" and video["resource"] == "I-12C23307" and

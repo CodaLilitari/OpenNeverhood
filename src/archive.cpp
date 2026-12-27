@@ -105,6 +105,7 @@ void Archive::mount(const std::filesystem::path &path) {
                 u32(directory, pos+12), u32(directory, pos+16), u16(directory, pos+2),
                 directory[pos], directory[pos+1], files_.size()};
         require(e.extra <= ext, "extended record out of range");
+        if (e.extra) e.extra_byte = directory[count * 24 + e.extra - 1];
         if (e.mode != 101) {
             require(e.offset >= first && e.offset <= length && e.packed <= length - e.offset,
                     "data outside bank");
@@ -141,6 +142,27 @@ const Entry &Archive::resolve(std::uint32_t id) const {
         require(seen.insert(id).second, "redirect loop");
         id = e->packed;
     }
+}
+
+Bytes sound_pcm(const Bytes &payload, const Entry &entry) {
+    require((entry.type == 7 || entry.type == 8) && entry.extra && !payload.empty(),
+            "missing sound format or data");
+    const auto shift = entry.extra_byte;
+    if (shift == 255) {
+        require((payload.size() & 1) == 0, "short PCM sample");
+        return payload;
+    }
+    require(shift <= 8 && payload.size() <= max_record / 2, "unsupported sound encoding");
+    Bytes pcm(payload.size() * 2);
+    unsigned level = 0;
+    for (std::size_t i = 0; i != payload.size(); ++i) {
+        const unsigned delta = (unsigned(payload[i]) ^ 128u) - 128u;
+        // The game integrates signed byte deltas with 16-bit wrap, starting at zero per resource.
+        level = (level + (delta << shift)) & 65535u;
+        pcm[i * 2] = std::uint8_t(level);
+        pcm[i * 2 + 1] = std::uint8_t(level >> 8);
+    }
+    return pcm;
 }
 
 Bytes Archive::read(const Entry &e) const {

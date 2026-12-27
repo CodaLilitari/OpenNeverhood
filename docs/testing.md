@@ -9,6 +9,31 @@ Use the [build instructions](build.md) to obtain a trusted compiled player and t
 * A test-only slot was saved in original mode. A new Windows process loaded it with HD enabled. The same Windows save also loaded on Linux. Both checks saw the second room's background. That three-process test exercises one early slot. Use a separate user-data folder and keep backups of saves you care about.
 * Windows SDL's software renderer was also exercised with its dummy video driver and without headless mode. Mixer counts establish that nonzero audio samples reached the output stage. Physical display, audio hardware and input devices need separate testing.
 
+## Windows setup
+
+Run `python -I -B tests/setup_test.py` with Python 3.11 or newer. The tests use a synthetic disc directory, test stubs in place of the translator and player, and a simulated resumed download. They check edition and kit mismatches, safe replacement, cancellation, mixed HD selections, receipt verification and preservation of previous copies and saves. No game files or network access are needed. The Windows-only [UI probe](../tests/LauncherProbe.cs) draws the launcher offscreen and checks its controls at several sizes.
+
+For an owner test, [make the Windows kit](windows.md#building-the-zip), unpack it into a fresh folder outside Git, and supply the supported disc. Setup verifies the original files against [the US edition](../setup/disc-us.json), translates 10,331 functions and links the result locally. It checks the 57th presentation against a known SHA-256 before switching the active player. Rebuild with a wrong input and confirm that the earlier copy remains playable.
+
+The [owner installation test](../tests/LauncherInstall.cs) drives the actual packaged form invisibly. Compile it in a disposable extraction. It refuses a directory containing an existing library. The form uses its preview setting for a bounded second boot in place of the interactive session. It exercises selection of a single pack without downloading it, and tries to rebuild from a deliberately wrong directory. The active copy must be unchanged and able to start again.
+
+```powershell
+$folder = 'D:\Test\Clay & Copper Ω\OpenNeverhood'
+$csc = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
+& $csc /nologo /platform:x64 /codepage:65001 /r:System.Windows.Forms.dll "/out:$folder\Probe.exe" tests\LauncherInstall.cs
+& "$folder\Probe.exe" "D:\Media\Neverhood.cue"
+```
+
+### Windows kit results
+
+A fresh extraction in a path containing spaces, an ampersand and a Greek letter passed the owner installation test. The packaged launcher imported the original disc ZIP offline, built the local player, verified it, rejected a folder missing the executable and started the previous copy again. Its test profile left the normal save folder untouched.
+
+The player it built reached the first room, saved in Original and reloaded in HD in three processes with the ordinary clock and dummy SDL devices. Loading kept the save byte-for-byte intact. At presentation 575, a sound-only test using four restored tracks kept the full 640 × 480 image identical to Original. The artwork-only test rendered a 1280 × 960 room without using HD movies. The movie-only test used the HD opening clip without drawing any HD room layers.
+
+The full local packs were built in stages. Portable tests included a fresh export of the artwork and sound inventories, selected neural renders, a complete short movie with audio, and a four-track sound pack. These tests do not establish a fresh end-to-end render of all three packs from a single launcher invocation.
+
+The output checks compare the sound and film timelines with the originals. Neural inference can vary by processor, driver and math library. Each installed pack records its own fingerprint after verification. **Verify files** checks against that build, so a working installation needs no model or network to recheck its files.
+
 ## Campaign route
 
 The local Windows x64 playtest ran the game from a new user folder through both endings. The test used the supported US disc, [the optional session player](playtesting.md) and ordinary mouse and keyboard input. Its first launch had no saved data. Each subsequent process received only a copy of the slot file written by the preceding game, with two branches from the seventh process. Reaching a later checkpoint required using the Load Game menu. The run made no direct changes to puzzle state or saved values.
@@ -30,6 +55,14 @@ The route contains 5,492 input events, 251,358 presentations and 150 source-imag
 The same 113,968-byte profile fed both choices. The two branches matched up to the decision, played distinct movies and reached Options again. The first seven launches and both branches cover one route through the puzzles. They do not exercise every state. The input traces, saves, game data and images stay outside this repository. The [campaign runner](playtesting.md#replay-a-route-across-processes) accepts a private route recorded with the same tools.
 
 The [Walkthrough King](https://www.walkthroughking.com/text/neverhood.aspx) and [GameBoomers](https://gameboomers.com/wtcheats/pcNn/neverhood_walkthrough.htm) guides helped plan the route. All results above come from local play and replay.
+
+### Continuous play
+
+A second Windows route used one game process from a clean profile to both endings. It took 5,690 input events and 247,752 presentations. The game generated different tile, radio, symbol, card, tube and key puzzles. The solutions came from the screen and were entered with the mouse. After the first credits the route returned to Options and loaded the last save to try the other choice. The final profile had 20 slots and the same digest before and after both branches.
+
+An input error in the private controller stopped the first attempt late in the game. A new process replayed the recorded input from the start, matched 12 intermediate images, clocks, movie positions, handle counts and save lengths, then continued. The completed process opened 1,056 guest handles with at most five live at a time. This measures allocations in the emulated handle table. It does not count all OS handles or prove that every lifetime is correct.
+
+[Dan Kennedy’s walkthrough](https://www.justadventure.com/walkthrough/neverhood-walkthrough/) helped locate the key clue. Each route used the numbers on its own projected image.
 
 ## What the longer run exercised
 
@@ -82,6 +115,30 @@ The quick run reads every AVI packet table and decodes first, middle and last fr
 | Offline graphics | 7,111 fixed-colour and 1,081 live-palette files passed output digest, mask and sampling checks |
 
 The player can use only the subset with placement markers. Model coverage, file validity and actual presentation are separate measurements. Optional colour variants supplement the 8,192 files.
+
+## Sound and final scaling
+
+With testing enabled, `onh_sound_test --fixture NEW_FILE.onh` checks a generated sound, a split ring write, short tails, movie identity, invalidation and damaged data. Supply a fresh private filename. Pass a complete [sound pack](sound.md) as the only argument to compare every output phase against the packed PCM. This exercises the matcher without starting the guest. The DSP unit tests use generated signals and require NumPy, SciPy and python-soxr. With SoundFile installed, the pipeline test builds a five-track fixture from noise and silence in an external working directory. It checks aliases, both source rates, quantized PCM, the listening page and rejection of swapped receipts or changed playback files. Neither test requires a model.
+
+```sh
+python -B OpenNeverhood/tests/test_sound_dsp.py -v
+python -B OpenNeverhood/tests/sound_pipeline.py native/onh_sound_test audio-check
+native/onh_sound_test HD/sound.onh
+SDL_VIDEODRIVER=dummy native/onh_scaler
+```
+
+With a local 1280 × 960 PNG and a new external output directory as arguments, `onh_scaler` can also compare the toolkit's sharp and linear modes with the final filter at four sizes. The automatic scene captures are taken **before** that last scaling step. A check of the final SDL target is separate.
+
+### Owner-local audio checks
+
+* The source export yielded 432 IDs for 420 distinct recordings. All 432 passed readback of both the 48 kHz master and the 44.1 kHz game copy. The adaptive pass processed 430. Two very short inputs (22 and 133 frames) used resampling alone. The largest measured loudness changes were 0.351 LU for the master and 0.365 LU for the game copy, rounded up. All 442 protected gaps remained silent.
+* The native matcher read back the complete pack without a sample mismatch, including wrapped writes. A separate check sent all 39,050 movie audio packets through the game's Smacker decoder. The 55,546,418 source frames agreed with the independently decoded PCM. All restored movie playback phases agreed with the pack.
+* A temporary tap at the stereo mixer captured 4,040,704 frames of an early room sequence and 2,480,128 frames of the opening. Both used the test clock and the same inputs for each comparison. With HD graphics and original audio, both captures matched original mode byte for byte. In the room sequence, 404 channel samples reached full scale in original mode and none in restored mode. The restored room mix peaked at −0.30 dBFS on the sample grid and about −0.18 dB on a 4× oversampled grid. The measurements cover those two sequences only.
+* A timed build saw a write hold the mixer for about 75 ms before the preparation step was moved outside the audio lock. With the revised code the longest measured publication was under 0.1 ms and the longest invalidation under 0.6 ms. Timing is machine-dependent. The tests did not measure physical playback latency.
+
+### Final display readback
+
+A test harness fed SDL events to the production rendering path on Windows with a dummy video device and software renderer. Mouse input mapped to game coordinates (150, 409) and (89, 320). At presentation 541 the final 4∶3 rectangles were 1440 × 1080 centered in 1920 × 1080 and 2880 × 2160 centered in 3840 × 2160. Both readbacks matched the filter test's RGB output for the respective incoming frames. The two real-time runs can show slightly different character poses. At the native 1280 × 960 size the bypass kept the incoming pixels unchanged. A hardware display, GPU driver and physical input devices remain separate checks.
 
 ## Interpreting diagnostics
 

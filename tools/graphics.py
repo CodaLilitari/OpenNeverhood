@@ -4,6 +4,7 @@ import csv
 import hashlib
 import json
 from pathlib import Path
+from job_control import checkpoint
 import shutil
 import time
 
@@ -144,6 +145,7 @@ def render(args):
     with (root / "raster.bin").open("rb") as stream, receipts.open(
             "a", encoding="utf-8", newline="\n") as log:
         for seq, item in enumerate(items, start=1):
+            checkpoint(seq, len(items))
             key, w, h = item["name"], item["w"], item["h"]
             dynamic = item["palette"] == 0
             ext = "idx" if dynamic else "png"

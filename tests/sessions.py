@@ -72,6 +72,15 @@ def main():
     current.profile.write_bytes(data)
     denied(current.user, 65, b"Could not read all")
     require(current.profile.read_bytes() == data, "save changed after exit")
+    # A user can install Sound without either visual pack. Such a directory
+    # must not enable the HD compositor or count a missing optional movie.
+    empty = tmp / "no-graphics"
+    empty.mkdir()
+    with Player(player, game, tmp, hd=empty) as audio_only:
+        status, _ = audio_only.run(batch(["step 12"]))
+        video = status["video"]
+        require(not video["errors"] and not video["presented"], "unexpected visual pack")
+    require(audio_only.proc.returncode == 0, "original picture path failed")
     # A damaged optional pack must report the failure and continue with
     # the game's own pixels. Do not write anything into the pack.
     pack = tmp / "damaged-pack"

@@ -3,13 +3,17 @@
  * presenter writes only its own 2x buffer. */
 #include "presenter.hpp"
 #include "display.hpp"
+#include "pointer.hpp"
 #include "presentation.h"
+#include <cstdlib>
 #include <map>
 #include <tuple>
 
 namespace {
 using namespace onh::display;
+constexpr int PaletteTolerance = 4;
 OnhPresentation stats{};
+unsigned pointer_frames{};
 static void source_name(const std::string &value) {
     std::snprintf(stats.resource,sizeof stats.resource,"%s",value.c_str());
 }
@@ -31,6 +35,7 @@ struct Art {
     unsigned markers{};
     bool fixed{}, failed{}, vertical{};
     std::unique_ptr<Texture> tex;
+    std::unique_ptr<PointerSheet> pointers;
     int area() const { return w*h; }
     bool load(const fs::path &root, std::ifstream &src, unsigned time) {
         if (failed) return false;
@@ -69,7 +74,7 @@ struct Art {
             const auto *p = background.palette.data()+4*i;
             for (unsigned k=0; k<3; ++k) {
                 int current = int((v.palette[i] >> (8*k))&255);
-                if (std::abs(current-int(p[k]))>4) return false;
+                if (std::abs(current-int(p[k]))>PaletteTolerance) return false;
             }
         }
         return true;
@@ -101,15 +106,17 @@ struct Art {
 struct Candidate {
     unsigned id;
     int x,y,orient;
+    int tile=-1;
+    bool behind_wall{}, clipped{};
     bool operator<(const Candidate &other) const {
-        return std::tie(id,x,y,orient) < std::tie(other.id,other.x,other.y,other.orient);
+        return std::tie(id,x,y,orient,tile) < std::tie(other.id,other.x,other.y,other.orient,other.tile);
     }
 };
 
 struct Marker {
     U64 tag;
     unsigned art;
-    int x,y,mirror,next;
+    int x,y,mirror,next,tile;
 };
 
 constexpr int Bits = 18;
@@ -117,6 +124,14 @@ constexpr int Buckets = 1 << Bits;
 static int bucket(U64 key) { return int((key * 0x9e3779b97f4a7c15ULL) >> (64-Bits)); }
 
 static U32 correct(U32 enhanced, const Byte *original, U32 current) {
+    // A fade can dim or brighten the source. When channels move in
+    // opposite directions beyond palette tolerance, the game has
+    // repurposed this slot. The old RGB residual can add a colour fringe.
+    const int dr = int(current & 255) - original[0];
+    const int dg = int((current >> 8) & 255) - original[1];
+    const int db = int((current >> 16) & 255) - original[2];
+    if (std::min({dr,dg,db}) < -PaletteTolerance && std::max({dr,dg,db}) > PaletteTolerance)
+        return from_palette(current);
     // Local detail follows the active palette during room fades.
     auto channel = [&](int i) {
         int src = original[i];
@@ -139,10 +154,37 @@ class Scene {
     std::vector<Marker> marks;
     std::ifstream source;
     std::vector<unsigned> loaded;
-    void marker(U64 key, unsigned id, int x, int y, int mirror, bool down) {
+    void marker(U64 key, unsigned id, int x, int y, int mirror, bool down, int tile=-1) {
         auto &head = down ? vertical_heads[bucket(key)&4095] : buckets[bucket(key)];
-        marks.push_back({key,id,x,y,mirror,head});
+        marks.push_back({key,id,x,y,mirror,head,tile});
         head = int(marks.size()-1);
+    }
+
+    Candidate last_pointer{};
+    void pointer_log(const Candidate &c, unsigned frame, bool trace) const {
+        if (c.tile<0) return;
+        ++pointer_frames;
+        if (trace) std::fprintf(stderr,"[hd-pointer] %u %s %d %d,%d\n",
+                                frame,art[c.id].name.c_str(),c.tile,c.x,c.y);
+    }
+    unsigned sheets{};
+    void index_pointers() {
+        if (!sheets || std::getenv("ONH_ORIGINAL_POINTER")) return;
+        std::vector<unsigned char> depth(Buckets);
+        for (unsigned id=0; id<art.size(); ++id) {
+            auto &r=art[id];
+            if (!r.pointers) continue;
+            r.pointers->index([&](U64 key,int x,int y,int tile) {
+                // Cursor tags are prepended to a regular bucket. Bound the
+                // prefix independently of the original scene marker chain.
+                auto &length=depth[bucket(key)];
+                if (length<128) {
+                    marker(key,id,x,y,0,false,tile);
+                    ++length;
+                }
+            });
+        }
+        std::cerr << "[OpenNeverhood] " << sheets << " pointer sheets\n";
     }
 
     // Reuse the last completed scene only when both the indices and every
@@ -218,6 +260,28 @@ class Scene {
             }
     }
 
+    // Some doors and windows slide *behind* a foreground part of the room.
+    // A low total score alone is inconclusive. Require two markers, a large
+    // visible patch and direct agreement everywhere else except the wall
+    // and a small allowance for e.g. the cursor. Never paint that allowance.
+    bool wall_cover(const Match &m, const Texture &back, const View &v) const {
+        int visible = 0, conflicts = 0;
+        const auto &c = m.c;
+        const auto &item = art[c.id];
+        const auto &a = *item.tex;
+        for (int y=std::max(0,-c.y); y<std::min(item.h,v.h-c.y); ++y)
+            for (int x=std::max(0,-c.x); x<std::min(item.w,v.w-c.x); ++x) {
+                int i = y*item.w + (c.orient ? item.w-1-x : x);
+                if (!a.coverage[i] || !a.indices[i]) continue;
+                int p = (y+c.y)*v.w+x+c.x;
+                Byte actual = v.at(x+c.x,y+c.y);
+                if (back.coverage[p] && actual == back.indices[p]) continue;
+                if (actual == a.indices[i]) ++visible;
+                else ++conflicts;
+            }
+        return visible >= 64 && visible*4 >= m.total && conflicts*32 <= visible;
+    }
+
     // A sprite can contain key colours that the room replaces at runtime.
     // Build a mask around those slots before applying the model's RGB residual.
     static void key_mask(Art &r) {
@@ -265,6 +329,40 @@ class Scene {
         return -1;
     }
 
+    // For an opaque sprite composited through a hole in the backdrop the
+    // asset's own alpha cannot describe that hole. Check the live indices on
+    // both sides. Only the inside half-pixel samples may blend into the wall.
+    unsigned wall_sides(const Candidate &c, const View &v, const Texture &back,
+                        int x, int y, int screen) const {
+        const auto &item = art[c.id];
+        const auto &a = *item.tex;
+        auto hidden = [&](int dx, int dy) {
+            int u = x+dx, b = y+dy;
+            if (u<0 || u>=item.w || b<0 || b>=item.h ||
+                c.x+u<0 || c.x+u>=v.w || c.y+b<0 || c.y+b>=v.h) return false;
+            int i = b*item.w+(c.orient ? item.w-1-u : u);
+            int p = screen+dx+dy*v.w;
+            return a.coverage[i] && a.indices[i] && (a.edge.empty() || !a.edge[i]) &&
+                   !claimed[p] && back.coverage[p] && a.indices[i]!=back.indices[p] &&
+                   v.at(c.x+u,c.y+b)==back.indices[p];
+        };
+        return hidden(-1,0) | hidden(1,0)<<1 | hidden(0,-1)<<2 | hidden(0,1)<<3;
+    }
+
+    // A room PNG can bake in a zero-colour neighbour even when the guest
+    // later hides it. Fall back locally to the indexed texture at that edge.
+    static bool hidden_key(const Art &r, const View &v, const Candidate &c, int x, int y) {
+        const auto &a=*r.tex;
+        for (int row=std::max(0,y-1); row<=std::min(r.h-1,y+1); ++row)
+            for (int col=std::max(0,x-1); col<=std::min(r.w-1,x+1); ++col) {
+                const int i=row*r.w+(c.orient ? r.w-1-col : col);
+                if (!a.coverage[i] || a.indices[i]) continue;
+                int u=c.x+col, b=c.y+row;
+                if (u>=0 && u<v.w && b>=0 && b<v.h && v.at(u,b)!=0) return true;
+            }
+        return false;
+    }
+
     void paint(const Candidate &c, const View &v, const Texture *back, bool room) const {
         const auto &r = art[c.id];
         const auto &a = *r.tex;
@@ -285,6 +383,7 @@ class Scene {
                 Byte id = a.indices[index];
                 bool outside = a.coverage[index]==0;
                 if (!a.edge.empty() && a.edge[index]) continue;
+                if (c.behind_wall && (outside || !id || !back || back->indices[screen]==id)) continue;
                 if (outside) {
                     if (!cutout || claimed[screen] || back->indices[screen]!=v.at(bx,by)) continue;
                     auto first = (y*2)*2*r.w+2*ix;
@@ -295,6 +394,10 @@ class Scene {
                     if (inner<0) continue;
                     id = a.indices[inner];
                 } else if (id != v.at(bx,by)) continue;
+                unsigned sides = 0;
+                if (c.clipped && cutout && !outside && id && id!=back->indices[screen])
+                    sides = wall_sides(c,v,*back,x,y,screen);
+                const bool live = room && a.used[0] && !outside && id && hidden_key(r,v,c,x,y);
                 int room_edge = -1;
                 for (int k=0; k<2; ++k) {
                     U32 *dst = v.row(by*2+k)+2*bx;
@@ -302,7 +405,7 @@ class Scene {
                         int at = (y*2+k)*2*r.w+2*ix+(c.orient ? 1-j : j);
                         U32 color;
                         unsigned alpha;
-                        if (rgba) {
+                        if (rgba && !live) {
                             auto s = a.picture.pixels[at];
                             alpha = s>>24;
                             if (!alpha) continue;
@@ -326,7 +429,12 @@ class Scene {
                                     color = mix(color,from_palette(v.palette[other]),data[2]);
                             }
                         }
-                        if (alpha==255) { dst[j]=color; continue; }
+                        if (alpha==255) {
+                            if (sides & (1u<<j)) color = mix(color,dst[j ? 2 : -1],80);
+                            if (sides & (4u<<k)) color = mix(color,dst[j+(k ? 2 : -2)*v.w],80);
+                            dst[j]=color;
+                            continue;
+                        }
                         U32 below = dst[j];
                         if (cutout && !outside) {
                             if (room_edge<0) room_edge = neighbour(c,v,*back,ix,y,false)>=0;
@@ -402,12 +510,21 @@ class Scene {
                 band.votes.clear();
                 band.horizontal = across;
                 band.vertical = down;
+                // Repeated pointer patterns must never use up room or
+                // sprite votes. A per-band cap also survives cached scans.
+                unsigned cursor_votes=0;
                 auto observe = [&](int i, U64 tag, int x, int y, unsigned &budget) {
-                    for (int n=0; i>=0 && n<128 && budget; ++n, i=marks[i].next) {
+                    for (int n=0; i>=0 && n<128 && budget; i=marks[i].next) {
                         const auto &m=marks[i];
-                        if (m.tag!=tag) continue;
-                        --budget;
-                        band.votes.push_back({m.art,x-m.x,y-m.y,m.mirror});
+                        if (m.tile>=0) {
+                            if (m.tag!=tag || cursor_votes>=256) continue;
+                            ++cursor_votes;
+                        } else {
+                            ++n;
+                            if (m.tag!=tag) continue;
+                            --budget;
+                        }
+                        band.votes.push_back({m.art,x-m.x,y-m.y,m.mirror,m.tile});
                     }
                 };
                 for (int y=top; y<end && across; ++y) {
@@ -451,10 +568,22 @@ class Scene {
                 item.markers > 32 || !len || len > 64 ||
                 item.name.find_first_not_of("0123456789ABCDEFHISTM-") != std::string::npos)
                 throw std::runtime_error("Invalid raster placement");
+            // A tile over index zero can look exactly like a clipped full
+            // sheet. Classify the sheet before inserting any scene markers,
+            // including when the player prefers the original cursor.
+            if (!item.fixed && !down && item.w==PointerSheet::Width &&
+                item.h==PointerSheet::Height && sheets<512) {
+                auto sheet=std::make_unique<PointerSheet>();
+                if (sheet->read(source,item.offset)) {
+                    item.pointers=std::move(sheet);
+                    ++sheets;
+                }
+            }
             for (unsigned i=0; i<item.markers; ++i) {
                 int x = int(read_le(in,2)), y = int(read_le(in,2));
                 if (x+(down?1:8)>item.w || y+(down?8:1)>item.h) throw std::runtime_error("Invalid marker");
                 auto tag = read_text(in,8);
+                if (item.pointers) continue;
                 U64 normal=0, backwards=0;
                 for (int j=0; j<8; ++j) {
                     normal = normal<<8 | Byte(tag[j]);
@@ -490,6 +619,7 @@ public:
             read_markers(more,true);
             has_vertical = true;
         }
+        index_pointers();
         std::cerr << "[OpenNeverhood] " << art.size() << " indexed textures\n";
     }
 
@@ -503,6 +633,7 @@ public:
                 art[c.id].tex->seen = frame;
                 if (trace) log(frame,c,v);
             }
+            pointer_log(last_pointer,frame,trace);
             return unsigned(last_good.size());
         }
         bool reuse = last_w==v.w && last_h==v.h && !bands.empty();
@@ -510,11 +641,19 @@ public:
         std::map<Candidate, unsigned> votes;
         scan(v,votes,reuse);
         std::vector<Match> candidates;
+        Candidate pointer{};
+        int visible=63;
         unsigned loads=0;
         bool deferred=false;
         for (const auto &entry : votes) {
             const auto &c = entry.first;
             auto &r = art[c.id];
+            if (c.tile>=0) {
+                if (entry.second<2 || r.failed) continue;
+                int n=r.pointers->match(c.tile,c.x,c.y,v);
+                if (n>visible) { visible=n; pointer=c; }
+                continue;
+            }
             if (entry.second < (r.markers >= 4 ? 2u : 1u) || r.failed) continue;
             bool fresh = !r.tex;
             if (fresh && loads >= 36) { deferred=true; continue; }
@@ -526,8 +665,12 @@ public:
             if (fresh) { loaded.push_back(c.id); ++loads; }
             auto m = score(c,v);
             int threshold = r.vertical ? 85 : (r.w>=400 ? 33 : 61);
-            if (m.hit >= (r.vertical ? 8 : 4) && m.hit*100 >= m.total*threshold)
-                candidates.push_back(m);
+            bool strong = m.hit >= (r.vertical ? 8 : 4) && m.hit*100 >= m.total*threshold;
+            if (!strong && (!r.fixed || r.vertical || r.area()>90000 || r.w>=400 ||
+                            entry.second<2 || m.hit<64 || m.hit*4 < m.total)) continue;
+            m.c.behind_wall = !strong;
+            m.c.clipped = r.fixed && r.area()<=90000 && m.total-m.hit>=16;
+            candidates.push_back(m);
         }
         std::sort(candidates.begin(), candidates.end(), [](const Match &a,const Match &b) {
             auto l = U64(a.hit)*b.total, r = U64(b.hit)*a.total;
@@ -542,7 +685,7 @@ public:
         const Match *base = nullptr;
         for (auto &m : candidates) {
             auto &r = art[m.c.id];
-            if (r.fixed && !m.c.orient && !m.c.x && !m.c.y && r.w==v.w && r.h==v.h &&
+            if (!m.c.behind_wall && r.fixed && !m.c.orient && !m.c.x && !m.c.y && r.w==v.w && r.h==v.h &&
                 (!base || m.hit > base->hit)) base = &m;
         }
         auto *background = base ? art[base->c.id].tex.get() : nullptr;
@@ -550,17 +693,20 @@ public:
         claimed.assign(size_t(v.w)*v.h, 0);
         for (auto &m : candidates) {
             auto &r = art[m.c.id];
+            if (m.c.behind_wall && (!background || !wall_cover(m,*background,v))) continue;
             if (&m != base && r.area() <= 90000) {
                 int free = 0, distinct = 0;
                 spans(m.c, v, [&](int pixel,Byte value) {
-                    if (claimed[pixel]) return;
+                    if (claimed[pixel] || (m.c.behind_wall && background->indices[pixel]==value)) return;
                     ++free;
                     if (background && (!background->coverage[pixel] ||
                         background->indices[pixel]!=value)) ++distinct;
                 });
                 // A single distinctive pixel can be enough for a tiny icon.
                 if (free*4 < m.hit || (background && (!distinct || distinct*32 < free))) continue;
-                spans(m.c, v, [&](int pixel,Byte) { claimed[pixel] = 1; });
+                spans(m.c, v, [&](int pixel,Byte value) {
+                    if (!m.c.behind_wall || background->indices[pixel]!=value) claimed[pixel] = 1;
+                });
             }
             key_mask(r);
             good.push_back(m.c);
@@ -582,6 +728,19 @@ public:
             if (!first_is_base || &c!=&good.front()) paint(c,v,background,room);
             if (trace) log(frame,c,v);
         }
+        // The game displays one cursor. Keep it out of the count of room
+        // replacements, even in frames where it is the only recognized art.
+        last_pointer=Candidate{};
+        if (pointer.tile>=0) {
+            auto &r=art[pointer.id];
+            bool fresh=!r.tex;
+            if (r.load(root,source,frame)) {
+                if (fresh) loaded.push_back(pointer.id);
+                r.pointers->draw(pointer.tile,pointer.x,pointer.y,v,r.tex->mixed.data());
+                last_pointer=pointer;
+                pointer_log(pointer,frame,trace);
+            } else ++stats.errors;
+        }
         // Evict decoded frames once they have been absent for a few presentations.
         loaded.erase(std::remove_if(loaded.begin(), loaded.end(), [&](unsigned id) {
             auto &r = art[id];
@@ -597,11 +756,11 @@ Scene scene;
 fs::path folder;
 std::map<U32, Clip> clips;
 std::map<std::int64_t, std::string> movies;
-bool trace, use_art;
+bool trace, use_art, use_movies;
 
 static void movie(U32 handle, std::int64_t offset, U32 frame, U32 count,
                   int width, int height, const Byte *indices) {
-    if (!indices || width < 1 || width > 640 || height < 1 || height > 480 || frame >= count) return;
+    if (!use_movies || !indices || width < 1 || width > 640 || height < 1 || height > 480 || frame >= count) return;
     try {
         auto [it, fresh] = clips.try_emplace(handle);
         auto &clip = it->second;
@@ -668,6 +827,12 @@ static int compose(const Byte *px, int pitch, int w, int h, U32 *out, const U32 
 }
 } // namespace
 
+std::uint32_t movie_key(std::int64_t offset) {
+    const auto it = movies.find(offset);
+    if (it == movies.end() || it->second.empty()) return 0;
+    return static_cast<std::uint32_t>(std::strtoul(it->second.c_str(), nullptr, 16));
+}
+
 void init_presenter(NhPresenter &presenter, const std::filesystem::path &root,
                     const onh::Archive &game) {
     folder = root;
@@ -679,21 +844,29 @@ void init_presenter(NhPresenter &presenter, const std::filesystem::path &root,
         auto [it, fresh] = movies.emplace(entry.offset, id);
         if (!fresh) it->second.clear(); // ambiguous offset
     }
+    use_movies = !std::getenv("ONH_ORIGINAL_MOVIES") && std::filesystem::is_directory(folder / "movies");
+    const bool request_art = !std::getenv("ONH_ORIGINAL_GRAPHICS") &&
+                             std::filesystem::is_directory(folder / "graphics");
+    use_art = request_art;
     try {
-        scene.open(folder);
-        use_art = true;
+        if (use_art) scene.open(folder);
     } catch (const std::exception &e) {
         ++stats.errors;
+        use_art = false;
         std::cerr << "[OpenNeverhood] Using retail artwork. " << e.what() << '\n';
     }
-    presenter.compose = compose;
-    presenter.movie = movie;
-    presenter.closed = closed;
+    // Sound-only installations still use the offset catalog above, while
+    // keeping the original video path and its native output resolution.
+    // Keep recording source presentations after a damaged index, too.
+    presenter.compose = (request_art || use_movies) ? compose : nullptr;
+    presenter.movie = use_movies ? movie : nullptr;
+    presenter.closed = use_movies ? closed : nullptr;
 }
 
 extern "C" const OnhPresentation *onh_presentation() { return &stats; }
 
 void report_presenter() {
+    if (pointer_frames) std::cerr << "[OpenNeverhood] pointer frames=" << pointer_frames << '\n';
     std::cerr << "[OpenNeverhood] presented=" << stats.presented << " movies=" << stats.movies
               << " scenes=" << stats.scenes << " placements=" << stats.placements
               << " errors=" << stats.errors << " reused=" << stats.reused

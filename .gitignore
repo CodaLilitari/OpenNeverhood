@@ -51,6 +51,9 @@ save-*.ini
 session-*/
 results.jsonl
 *.pcm
+*.onh
+OpenNeverhood Data/
+Workshop/
 *.wav
 *.mp3
 *.ogg
@@ -89,3 +92,8 @@ cases.txt
 !/docs/screenshots/lever-original.png
 !/docs/screenshots/rings-hd.png
 !/docs/screenshots/rings-original.png
+!/docs/screenshots/setup.png
+!/docs/screenshots/packs.png
+
+# Original illustration embedded in the Windows launcher.
+!/setup/workshop.png

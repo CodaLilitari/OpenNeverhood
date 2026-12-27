@@ -4,14 +4,12 @@ from fractions import Fraction
 import hashlib
 import json
 from pathlib import Path
+from job_control import checkpoint
 import shutil
 import struct
 import subprocess as sp
 import tempfile
 import time
-
-import cv2
-import numpy as np
 
 PROFILE = "general-v3-0.40-4x-mjpeg444-q95-v1"
 
@@ -56,10 +54,14 @@ def probe(program, path):
 
 
 def audio_hash(program, path):
-    return sp.check_output([program, "-v", "error", "-xerror", "-nostdin", "-threads", "1",
-                            "-i", path, "-vn", "-map", "0:a", "-c:a", "pcm_s16le",
-                            "-f", "streamhash", "-hash", "sha256", "-"],
-                           timeout=120, stdin=sp.DEVNULL, text=True).strip()
+    # FFmpeg versions print different streamhash headers. Hash the same
+    # decoded bytes as sound_sources.py, retaining the old receipt format.
+    pcm = sp.check_output([program, "-v", "error", "-xerror", "-nostdin", "-threads", "1",
+                           "-i", path, "-vn", "-map", "0:a:0", "-c:a", "pcm_s16le",
+                           "-f", "s16le", "pipe:1"], timeout=120, stdin=sp.DEVNULL)
+    if not pcm or len(pcm) % 2:
+        raise ValueError("Invalid decoded movie audio")
+    return "0,a,SHA256=" + hashlib.sha256(pcm).hexdigest()
 
 
 def inspect(args, src, dst):
@@ -73,7 +75,7 @@ def inspect(args, src, dst):
         raise ValueError("Unexpected movie dimensions")
     if Fraction(video["avg_frame_rate"]) != rate or Fraction(video["time_base"]) != 1/rate:
         raise ValueError(f'Frame rate changed from {rate} to {video["avg_frame_rate"]}')
-    if len(audio) != len(restored_audio):
+    if len(audio) > 1 or len(audio) != len(restored_audio):
         raise ValueError("Audio track count changed")
     audio_id = None
     if audio:
@@ -85,6 +87,9 @@ def inspect(args, src, dst):
 
 
 def render(args, model, src, dst):
+    import cv2
+    import numpy as np
+
     with src.open("rb") as stream:
         header = stream.read(104)
     mark, width, height, count, delay, flags = struct.unpack_from("<4sIIIiI", header)
@@ -126,6 +131,8 @@ def render(args, model, src, dst):
 
 
 def process(args):
+    import cv2
+
     cv2.setNumThreads(1)
     check_output(args.output)
     inventory = sorted(movies(args.banks))
@@ -139,6 +146,7 @@ def process(args):
     start = time.monotonic()
     total = 0
     for idx, (key, bank, offset, size) in enumerate(inventory, start=1):
+        checkpoint(idx, len(inventory))
         result = args.output / (key + ".avi")
         manifest = args.output / (key + ".json")
         with bank.open("rb") as stream:
@@ -154,8 +162,12 @@ def process(args):
             continue
         if args.check or result.exists() or manifest.exists():
             raise ValueError(f"Missing or incomplete result at {key}")
-        if shutil.disk_usage(args.output).free < 5 * 1024**3:
-            raise RuntimeError("Less than five GiB of free space")
+        reserve = 5 * 1024**3
+        if args.only and len(payload) >= 16:
+            w, h, frames = struct.unpack_from("<III", payload, 4)
+            reserve = min(reserve, 1024**3 + w * h * 16 * frames * 4 + size)
+        if shutil.disk_usage(args.output).free < reserve:
+            raise RuntimeError("Insufficient free space for the movie export")
         if model is None:
             from restoration import Restore
             model = Restore(args.weights, device=args.device)

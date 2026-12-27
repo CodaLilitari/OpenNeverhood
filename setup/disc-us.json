@@ -1,0 +1,37 @@
+{
+  "edition": "September 1996 US Windows",
+  "files": {
+    "A.BLB": {
+      "size": 50571893,
+      "sha256": "757e0ec9d987daa7c1766e9152829897e175878950721df4421b3e8f72a86365"
+    },
+    "C.BLB": {
+      "size": 241856188,
+      "sha256": "745221b48c904b81b6cc0a4b05d890c5a92930141bde3e8f51615703996b2d50"
+    },
+    "HD.BLB": {
+      "size": 4279716,
+      "sha256": "a4e2748182162272403b52e018285a6999acc6af938ca17f1a6bc5b01cb6727c"
+    },
+    "I.BLB": {
+      "size": 42015045,
+      "sha256": "ef26069547aeb5caaf59b68a476884e7f087c1602f4d953e090a7181639603d5"
+    },
+    "M.BLB": {
+      "size": 53797472,
+      "sha256": "8fdfd6be1c55d6a8b1c7d9eb587ad7d2f4d3ba7cd95aabc3babd8cca3c0e816e"
+    },
+    "NHC.EXE": {
+      "size": 810496,
+      "sha256": "82bf1e31ad6c811a4915f49da1a5ea841cc23b37b0ee212c6d90fddbba97d011"
+    },
+    "S.BLB": {
+      "size": 16622792,
+      "sha256": "c7d788e4fb732180815c47b6885fcece547909c519f67f174639f62d1e1f4abe"
+    },
+    "T.BLB": {
+      "size": 228979468,
+      "sha256": "06dab5b722594e395b74aa542756dba1eb9581367d9ff64d1f7773e7807adb6f"
+    }
+  }
+}

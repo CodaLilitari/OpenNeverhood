@@ -13,6 +13,7 @@ struct Entry {
     std::uint16_t extra;
     std::uint8_t type, mode;
     std::size_t bank;
+    std::uint8_t extra_byte{};
 };
 
 class Archive {
@@ -41,6 +42,7 @@ struct Raster {
 
 std::uint16_t u16(const Bytes &, std::size_t);
 std::uint32_t u32(const Bytes &, std::size_t);
+Bytes sound_pcm(const Bytes &, const Entry &);
 Raster bitmap(const Bytes &);
 std::vector<Raster> animation(const Bytes &);
 }

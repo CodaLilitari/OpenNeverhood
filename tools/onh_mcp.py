@@ -86,6 +86,9 @@ def make_server(args):
         """Read frame, decoder, mixer, save size, process status and HD use.
         video.kind is the actual presentation. video.resource is the matched
         backdrop or movie ID when known. video.movie_frame can lag the decoder.
+        guest_handles counts kernel objects in the compatibility runtime.
+        sound reports pack matches at input and changed mixer samples for
+        DirectSound buffers and movie streams. No recordings are returned.
         """
         with lock:
             return live().status()

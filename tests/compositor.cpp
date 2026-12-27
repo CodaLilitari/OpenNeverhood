@@ -34,6 +34,9 @@ int main(int argc, char **argv) try {
     show(4,false);
     check(0,0,rgb(32,70,44),"Missing horizontal backdrop");
     check(8,6,rgb(175,130,122),"Missing narrow sprite");
+    // The room palette agrees, but its rendered PNG can incorporate an
+    // opaque zero that the game masked at draw time. Keep that edge live.
+    check(9,20,from_palette(palette[91]),"Baked colour at a hidden room key");
     check(13,25,rgb(180,149,122),"Wrong texture extent");
     check(5,28,rgb(32,70,44),"Ghost animation on an unchanged wall");
     const auto stable=result;
@@ -55,6 +58,7 @@ int main(int argc, char **argv) try {
     check(5,28,rgb(32,70,44),"Stale animation after last frame");
     show(4,true);
     check(8,6,rgb(180,130,122),"Mirrored left pixel");
+    check(12,20,from_palette(palette[91]),"Mirrored room key");
     check(13,25,rgb(175,149,122),"Mirrored right pixel");
     show(14,false);
     check(31,6,rgb(178,130,122),"Right clipping");
@@ -78,8 +82,85 @@ int main(int argc, char **argv) try {
     palette[0]=20u | 50u<<8 | 100u<<16;
     show(4,false);
     check(8,6,rgb(175,130,122),"Colour restoration after palette cycle");
+    frame[10*pitch+5]=0;
+    if (!presenter.compose(frame.data(),pitch,w,h,result.data(),palette.data()))
+        throw std::runtime_error("Lost visible colour zero");
+    check(9,20,rgb(176,144,122),"Visible zero disabled a valid room pixel");
+    // A fade retains model detail. A slot that changes hue belongs to
+    // the live palette, even though its index still matches the wall.
+    const auto original = palette[1];
+    palette[1]=10u | 25u<<8 | 50u<<16;
+    show(4,false);
+    check(0,0,rgb(15,35,22),"Lost shading during a fade");
+    palette[1]=47u | 86u<<8 | 70u<<16;
+    show(4,false);
+    check(0,0,from_palette(palette[1]),"Stale shading on a recoloured slot");
+    check(2,0,rgb(32,70,44),"Recolour affected another slot");
+    palette[1]=original;
+    show(4,false);
+    check(0,0,rgb(32,70,44),"Lost detail after a palette cycle");
     if (stats.errors || stats.movies || stats.scenes!=stats.presented)
         throw std::runtime_error("Unexpected presentation counters");
+    // A large cutout behind the wall may show only its upper half. An
+    // occluder inside that half stays in front. The same marker counts
+    // against an unrelated lower half must not activate the replacement.
+    auto door = [&](bool reverse, bool wall) {
+        for (int y=0; y<h; ++y) for (int x=0; x<w; ++x)
+            frame[y*pitch+x] = Byte(1+(y*w+x)%61);
+        for (int y=0; y<12; ++y) for (int x=0; x<12; ++x) {
+            auto &value = frame[(y+2)*pitch+x+2];
+            if (y<6) value = Byte(100+y*12+(reverse ? 11-x : x));
+            else if (!wall) value = 69;
+        }
+        frame[7*pitch+6] = 64;
+        if (!presenter.compose(frame.data(),pitch,w,h,result.data(),palette.data()))
+            throw std::runtime_error("Missing wall");
+    };
+    for (bool reverse : {false,true}) {
+        door(reverse,true);
+        auto blue = rgb(reverse ? 35 : 20,65,209);
+        check(8,14,blue,"Missed half-hidden object");
+        check(8,15,mix(blue,rgb(32,70,44),80),"Unfiltered inner edge");
+        check(8,16,rgb(32,70,44),"Hidden part painted on the wall");
+        check(12,15,from_palette(palette[64]),"Occluder overwritten");
+        door(reverse,false);
+        check(8,14,from_palette(palette[reverse ? 169 : 162]),"False match over another layer");
+    }
+    // One cursor tile is visible. Match every nonzero source pixel and
+    // confine the new detail to the original mask, even at the top edge.
+    auto pointer = [&](int tile, int top, bool covered, bool fade) {
+        constexpr int width=48, height=40, stride=51, left=3;
+        std::array<Byte,stride*height> src{};
+        std::array<U32,4*width*height> pixels{};
+        auto pal=palette;
+        Byte background=tile==20 ? 0 : 34;
+        src.fill(background);
+        for (int y=std::max(10,-top); y<22; ++y)
+            for (int x=8; x<24; ++x)
+                src[(y+top)*stride+left+x]=Byte(101+2*tile+x-8+3*(y-10));
+        if (covered) src[(top+18)*stride+left+20]=202;
+        if (fade) pal[101+2*tile+6]=0x192331;
+        if (!presenter.compose(src.data(),stride,width,height,pixels.data(),pal.data()))
+            throw std::runtime_error("Pointer fixture unavailable");
+        auto probe = [&](int x,int y,U32 expected) {
+            if (pixels[y*2*width+x]!=expected) throw std::runtime_error("Pointer tile mismatch");
+        };
+        int y=(top+12)*2, first=101+2*tile+6;
+        U32 bg=from_palette(pal[background]), ink=from_palette(pal[first]);
+        probe((left+8)*2-1,y,bg);
+        probe((left+8)*2,y,covered ? ink : mix(ink,bg,107));
+        probe((left+8)*2+1,y,covered ? ink : mix(ink,from_palette(pal[first+1]),107));
+        if (covered) probe((left+20)*2,(top+18)*2,from_palette(pal[202]));
+    };
+    pointer(17,3,false,false);
+    pointer(17,3,false,false);
+    pointer(17,3,false,true);
+    pointer(13,3,true,false);
+    pointer(4,-12,false,false);
+    auto placements=stats.placements;
+    pointer(20,3,false,false);
+    if (placements!=stats.placements)
+        throw std::runtime_error("Cursor sheet leaked into scene placements");
     // Match a real frame against a tiny AVI with a deliberately invalid
     // picture. No underlay should be disturbed by a failed decode.
     Clip broken;
@@ -92,7 +173,7 @@ int main(int argc, char **argv) try {
     bool touched=false;
     if (broken.draw(view,[&](bool){ touched=true; }) || touched || broken.film || !broken.bad_packet)
         throw std::runtime_error("Bad movie frame changed the background");
-    std::cout << "PASS placement, backdrop, mirror, clipping, occlusion, palette, masks and fallback\n";
+    std::cout << "PASS placement, backdrop, mirror, clipping, occlusion, palette, pointer tiles, masks and fallback\n";
     return 0;
 } catch (const std::exception &e) {
     std::cerr << e.what() << '\n';

@@ -1,6 +1,7 @@
 #include "nh_lab.h"
 #include "onh/archive.hpp"
 #include "presenter.hpp"
+#include "sound.h"
 #include <array>
 #include <cstdlib>
 #include <filesystem>
@@ -26,6 +27,8 @@ namespace fs = std::filesystem;
 extern "C" {
 #include "seek.h"
 void onh_counters(void);
+void onh_audio_summary(void);
+void onh_audio_catalog(uint32_t (*lookup)(int64_t));
 }
 
 // Hold an OS lock for the life of a player instance. The empty file can
@@ -93,6 +96,7 @@ static bool matches(const fs::path &p) {
 static void finish() {
     onh_counters();
     onh_report_seeks();
+    onh_audio_summary();
     report_presenter();
 }
 
@@ -120,7 +124,12 @@ int main(int argc, char **argv) try {
     for (const auto &e : game.entries()) if (e.mode == 101) (void)game.resolve(e.id);
     std::cerr << "[OpenNeverhood] US image verified, " << game.unique() << " active resources\n";
     static NhPresenter presenter{"OpenNeverhood", nullptr, nullptr, nullptr, finish};
-    if (argc == 4) init_presenter(presenter, pack, game);
+    if (argc == 4) {
+        init_presenter(presenter, pack, game);
+        if (!std::getenv("ONH_ORIGINAL_AUDIO") &&
+            onh_sound_open((pack / "sound.onh").u8string().c_str()))
+            onh_audio_catalog(movie_key);
+    }
     fs::create_directories(user);
     ProfileLock lock(user);
     return nh_main(argc, argv, &presenter);

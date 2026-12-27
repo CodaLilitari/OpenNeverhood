@@ -155,6 +155,7 @@ class Player:
         self.env.update(NH_HEADLESS="1", SDL_AUDIODRIVER="dummy", SDL_VIDEODRIVER="dummy")
         if trace_hd and self.hd:
             self.env["ONH_TRACE"] = "1"
+            self.env["ONH_TRACE_SOUND"] = "1"
         self.input = self.root / "input.txt"
         self.log = self.root / "game.log"
         self.frame = self.ms = self.mixed = self.nonzero = 0
@@ -228,12 +229,33 @@ class Player:
                           kind=("source", "scene", "movie")[kind],
                           resource=resource, movie_frame=movie if kind == 2 else None)
 
+        self.send("handles")
+        opened, closed, peak, failed = self.response("HANDLES", 4)
+        if not (0 <= closed <= opened and opened - closed <= peak <= opened and failed >= 0):
+            raise RuntimeError("Inconsistent guest handle counters")
+        self.guest_handles = dict(opened=opened, closed=closed, live=opened-closed,
+                                  peak=peak, failed=failed)
+
+        self.send("sound")
+        tracks, fx, music, movies = self.response("SOUND", 4)
+        if min(fx, music, movies) < 0 or fx + music + movies > tracks:
+            raise RuntimeError("Unexpected sound inventory")
+        self.sound = dict(tracks=tracks, effects=fx, music=music, movies=movies)
+        for channel in ("buffer", "stream"):
+            supplied, matched, active, missed, bad, mixed, changed = self.response(channel.upper(), 7)
+            if not (0 <= matched <= supplied and 0 <= missed <= active <= supplied
+                    and missed <= supplied - matched and 0 <= changed <= mixed and bad >= 0):
+                raise RuntimeError("Inconsistent sound counters")
+            self.sound[channel] = dict(supplied=supplied, matched=matched, active=active,
+                                       missed=missed, bad=bad, mixed=mixed, changed=changed)
+
     def status(self) -> dict:
         return dict(session=self.root.name, mode="hd" if self.hd else "original",
                     frame=self.frame, clock_ms=self.ms, mixed=self.mixed, nonzero=self.nonzero,
                     clip=self.movie, movie_frame=self.index, movie_length=self.count,
                     save_bytes=self.profile.stat().st_size if self.profile.is_file() else 0,
-                    exit_code=self.proc.poll(), video=self.video)
+                    exit_code=self.proc.poll(), video=self.video, guest_handles=self.guest_handles,
+                    sound=self.sound)
 
     def levels(self) -> dict:
         self.send("levels")

@@ -8,6 +8,7 @@ from collections import Counter
 import hashlib
 import json
 from pathlib import Path
+from job_control import checkpoint
 
 PROFILE = "general-v3-0.4-room-rgba-v1"
 
@@ -63,15 +64,37 @@ def run(args):
         raise ValueError("Keep artwork outside Git")
     cv2.setNumThreads(1)
     rows = {r["name"]: r for r in load_rows(root)}
-    pairs = observations(args.trace, rows)
+    if getattr(args, "recipe", None):
+        if args.trace:
+            raise ValueError("Supply a recipe or traces, not both")
+        recipe = json.loads(args.recipe.read_bytes())
+        if recipe.get("room_profile") != PROFILE:
+            raise ValueError("Unknown room recipe")
+        pairs = sorted((room, name) for room, names in recipe["rooms"].items() for name in names)
+        for room, name in pairs:
+            base, layer = rows[room], rows[name]
+            if (not base["active"] or not base["palette"] or not layer["active"]
+                    or layer["palette"] or (base["w"], base["h"]) != (640, 480)):
+                raise ValueError("Invalid room or layer in recipe")
+    else:
+        pairs = observations(args.trace, rows)
     if not pairs:
         raise ValueError("No repeat observations in the supplied ONH_TRACE logs")
     model = None
+    skipped = 0
+    checked = set()
     with (root / "raster.bin").open("rb") as stream:
-        for room, name in pairs:
+        for index, (room, name) in enumerate(pairs, 1):
+            checkpoint(index, len(pairs))
             row = rows[name]
-            palette = read_data(stream, rows[room])[1].copy()
             payload, _, ids, opacity = read_data(stream, row)
+            # A fully covered bitmap can still be blitted with index 0
+            # as a colour key. Baking that hidden index into a room RGB
+            # texture can tint adjacent pixels, even with the right palette.
+            if args.skip_opaque_zero and ((ids == 0) & (opacity != 0)).any():
+                skipped += 1
+                continue
+            palette = read_data(stream, rows[room])[1].copy()
             dest = root / "rooms" / room / (name + ".png")
             note = dest.with_suffix(".json")
             expected = dict(name=name, room=room, profile=PROFILE,
@@ -99,14 +122,20 @@ def run(args):
                 with note.open("x", encoding="utf-8") as f:
                     print(json.dumps(expected, indent=2), file=f)
             verify_pixels(data, ids, opacity, False)
-    print(f"Checked {len(pairs)} colour variants across {len(set(p[0] for p in pairs))} rooms")
+            checked.add(room)
+    print(f"Checked {len(pairs) - skipped} colour variants across {len(checked)} rooms")
+    if skipped:
+        print(f"Skipped {skipped} pairs containing a covered zero index")
 
 
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("graphics", type=Path)
     p.add_argument("weights", type=Path)
-    p.add_argument("trace", type=Path, nargs="+")
+    p.add_argument("trace", type=Path, nargs="*")
+    p.add_argument("--recipe", type=Path, help="Use a checked room list from packs/graphics.json")
     p.add_argument("--device", choices=["cuda", "cpu"], default="cuda")
+    p.add_argument("--skip-opaque-zero", action="store_true",
+                   help="omit pairs with a possible index-zero colour key from generation and checking")
     p.add_argument("--check", action="store_true")
     run(p.parse_args())

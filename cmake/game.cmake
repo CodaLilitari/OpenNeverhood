@@ -52,6 +52,12 @@ if(ONH_LAB)
       list(APPEND chunks "${out}/${file}")
     endforeach()
     set(chunks "${chunks}" PARENT_SCOPE)
+    onh_configure_screen()
+    set(screen "${screen}" PARENT_SCOPE)
+  endfunction()
+  function(onh_configure_screen)
+    set(out "${CMAKE_CURRENT_BINARY_DIR}/private-onh")
+    file(MAKE_DIRECTORY "${out}")
     # The upstream compositor currently invokes this extension only on 16-bit
     # surfaces. Permit a presenter to opt into indexed surfaces as well.
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${screen}")
@@ -62,10 +68,36 @@ if(ONH_LAB)
     if(adjusted STREQUAL src)
       message(FATAL_ERROR "Unexpected PCRecomp display version")
     endif()
+    # Only the default HD mode uses the final RGB scaler. The original
+    # player, CRT, nearest, integer and smooth modes stay in the toolkit.
+    string(PREPEND adjusted "#include \"${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../src/scaler.h\"\n")
+    set(begin "int sharp = g_mode == 0 || g_mode == 2;")
+    set(end "if (ov) {")
+    string(FIND "${adjusted}" "${begin}" from)
+    string(FIND "${adjusted}" "${end}" until)
+    if(from LESS 0 OR until LESS from)
+      message(FATAL_ERROR "Unexpected PCRecomp scale modes")
+    endif()
+    string(SUBSTRING "${adjusted}" 0 ${from} prefix)
+    math(EXPR count "${until} - ${from}")
+    string(SUBSTRING "${adjusted}" ${from} ${count} toolkit)
+    string(SUBSTRING "${adjusted}" ${until} -1 suffix)
+    string(CONCAT adjusted "${prefix}" [=[
+    static OnhScale *onh_scale;
+    static int onh_classic = -1;
+    if (onh_classic < 0) onh_classic = getenv("ONH_CLASSIC_SCALE") != NULL;
+    if (!hd || g_mode != 0 || onh_classic ||
+        !onh_scale_draw(&onh_scale, g_ren, g_hd, tw, th, &g_dst)) {
+        ]=] "${toolkit}" "}\n    " "${suffix}")
     file(CONFIGURE OUTPUT "${out}/screen.c" CONTENT "${adjusted}" @ONLY)
     set(screen "${out}/screen.c" PARENT_SCOPE)
   endfunction()
-  add_subdirectory("${ONH_LAB}" lab)
+  if(ONH_KIT_ONLY)
+    include("${CMAKE_CURRENT_LIST_DIR}/kit.cmake")
+  else()
+    add_subdirectory("${ONH_LAB}" lab)
+  endif()
+  target_sources(hle PRIVATE src/scaler.c)
 
   # A script-only callback has no symbol in the pinned catalog. Register
   # it in sorted order in a private copy. Keep the lab's inputs untouched.
@@ -94,7 +126,9 @@ if(ONH_LAB)
     list(REMOVE_ITEM sources "${original}")
     set_property(TARGET lifted PROPERTY SOURCES "${sources};${file}")
   endfunction()
-  onh_platform_dispatch()
+  if(NOT ONH_KIT_ONLY)
+    onh_platform_dispatch()
+  endif()
 
   # Keep the toolkit source unchanged. Reuse the in-memory registry and
   # serializer while substituting the reader and atomic writer for saves.ini.
@@ -131,6 +165,7 @@ if(ONH_LAB)
     set_property(TARGET hle PROPERTY SOURCES "${units};${out};${CMAKE_CURRENT_SOURCE_DIR}/src/savefile.c")
   endfunction()
   onh_registry()
+  include("${CMAKE_CURRENT_LIST_DIR}/audio.cmake")
 
   # Keep the original decoder, audio path and target-frame handling. Restore
   # an earlier indexed image before the silent prefix loop, if available.
@@ -138,13 +173,21 @@ if(ONH_LAB)
     set(original "${ONH_LAB}/movies.c")
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${original}")
     file(READ "${original}" source)
-    foreach(needle IN ITEMS "    smk_Close();" "    for (uint32_t i = 0; i + 1 < requested; i++) {"
+    foreach(needle IN ITEMS "    smk_Open();" "    smk_Close();" "    for (uint32_t i = 0; i + 1 < requested; i++) {"
             "        if (!size) continue;" "        if (pos < size) decode_video_chunk(s, data + pos, size - pos);")
       string(FIND "${source}" "${needle}" found)
       if(found LESS 0)
         message(FATAL_ERROR "Unexpected movie seek implementation in the lab")
       endif()
     endforeach()
+    string(REPLACE "    smk_Open();" [=[    smk_Open();
+    if (g_eax) {
+        extern void onh_audio_stream_source(int, int64_t);
+        smk_guest_t *opened = NULL;
+        smk_state_t *state = smk_from_guest(g_eax, &opened);
+        if (state) for (int i = 0; i < 7; ++i)
+            if (state->astream[i] >= 0) onh_audio_stream_source(state->astream[i], state->base_off);
+    }]=] source "${source}")
     string(REPLACE "    smk_Close();" "    onh_close_prefix(A32(0));\n    smk_Close();" source "${source}")
     string(REPLACE "    for (uint32_t i = 0; i + 1 < requested; i++) {" [=[
     size_t bytes = (size_t)s->width * s->height;
@@ -160,10 +203,10 @@ if(ONH_LAB)
     string(REPLACE "#include \"nh_lab.h\"" "#include \"nh_lab.h\"\n#include \"seek.h\"" source "${source}")
     file(CONFIGURE OUTPUT "${file}" CONTENT "${source}" @ONLY)
     get_target_property(units nh_host SOURCES)
-    if(NOT "movies.c" IN_LIST units)
+    if(NOT "movies.c" IN_LIST units AND NOT original IN_LIST units)
       message(FATAL_ERROR "Missing movies.c in nh_host")
     endif()
-    list(REMOVE_ITEM units movies.c)
+    list(REMOVE_ITEM units movies.c "${original}")
     set_property(TARGET nh_host PROPERTY SOURCES "${units};${file};${CMAKE_CURRENT_SOURCE_DIR}/src/seek.c")
     target_include_directories(nh_host PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
   endfunction()
@@ -172,8 +215,13 @@ if(ONH_LAB)
   add_library(onh_presenter STATIC src/presenter.cpp)
   target_include_directories(onh_presenter PUBLIC src "${ONH_LAB}")
   target_link_libraries(onh_presenter PUBLIC onh_archive nh_platform)
-  add_executable(OpenNeverhood src/play.cpp)
-  target_link_libraries(OpenNeverhood PRIVATE lifted nh_host onh_presenter)
+  if(ONH_KIT_ONLY)
+    add_library(OpenNeverhood OBJECT src/play.cpp)
+  else()
+    add_executable(OpenNeverhood src/play.cpp)
+    target_link_libraries(OpenNeverhood PRIVATE lifted)
+  endif()
+  target_link_libraries(OpenNeverhood PRIVATE nh_host onh_presenter)
   if(MINGW)
     target_link_libraries(onh_presenter PUBLIC SDL2_image)
     target_link_libraries(OpenNeverhood PRIVATE bcrypt)
@@ -188,7 +236,9 @@ if(ONH_LAB)
   if(BUILD_TESTING)
     add_executable(onh_verify_hd tests/hd.cpp)
     add_executable(onh_compositor tests/compositor.cpp)
-    foreach(target IN ITEMS onh_verify_hd onh_compositor)
+    add_executable(onh_scaler tests/scaler.cpp src/scaler.c)
+    add_test(NAME display_scaling COMMAND onh_scaler)
+    foreach(target IN ITEMS onh_verify_hd onh_compositor onh_scaler)
       target_link_libraries(${target} PRIVATE onh_presenter)
       if(MINGW)
         target_link_options(${target} PRIVATE -static-libstdc++)
@@ -207,7 +257,7 @@ endif()
 
 # The optional test player has a private clock. The normal target and the
 # baseline lab keep their normal platform and audio calls.
-if(TARGET OpenNeverhood AND BUILD_TESTING AND (MINGW OR CMAKE_SYSTEM_NAME STREQUAL "Linux"))
+if(TARGET OpenNeverhood AND NOT ONH_KIT_ONLY AND BUILD_TESTING AND (MINGW OR CMAKE_SYSTEM_NAME STREQUAL "Linux"))
   add_executable(onh_session EXCLUDE_FROM_ALL
     src/play.cpp tests/session.c tests/session_clock.c)
   get_target_property(player_libraries OpenNeverhood LINK_LIBRARIES)
@@ -216,7 +266,8 @@ if(TARGET OpenNeverhood AND BUILD_TESTING AND (MINGW OR CMAKE_SYSTEM_NAME STREQU
     target_link_options(onh_session PRIVATE -static-libstdc++
       "-Wl,--wrap=clock_gettime64" "-Wl,--wrap=nanosleep64")
   endif()
-  foreach(symbol IN ITEMS nh_main clock_gettime usleep nanosleep SDL_OpenAudioDevice
+  foreach(symbol IN ITEMS nh_main hle_handle_alloc hle_handle_close
+          clock_gettime usleep nanosleep SDL_OpenAudioDevice
           SDL_PauseAudioDevice SDL_GetPerformanceCounter SDL_GetPerformanceFrequency)
     target_link_options(onh_session PRIVATE "-Wl,--wrap=${symbol}")
   endforeach()

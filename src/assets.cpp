@@ -59,13 +59,43 @@ struct Media {
     }
 };
 
+static int export_sound(const Archive &archive, const fs::path &base) {
+    fresh_folder(base);
+    std::ofstream index;
+    index.exceptions(std::ios::badbit | std::ios::failbit);
+    index.open(base / "sounds.tsv", std::ios::binary);
+    index << "name\tbank\tshift\trate\tframes\n";
+    unsigned count = 0;
+    std::uint64_t frames = 0;
+    for (const auto &e : archive.entries()) {
+        if ((e.type != 7 && e.type != 8) || e.mode == 101 || archive.find(e.id) != &e) continue;
+        const auto name = (e.type == 7 ? "S-" : "M-") + hexid(e.id);
+        auto pcm = sound_pcm(archive.read(e), e);
+        std::ofstream out;
+        out.exceptions(std::ios::badbit | std::ios::failbit);
+        out.open(base / (name + ".pcm"), std::ios::binary);
+        out.write(reinterpret_cast<const char *>(pcm.data()), pcm.size());
+        out.close();
+        index << name << '\t' << archive.file(e).filename().string() << '\t'
+              << unsigned(e.extra_byte) << "\t22050\t" << pcm.size() / 2 << '\n';
+        frames += pcm.size() / 2;
+        ++count;
+    }
+    index.close();
+    std::cout << count << " active sounds and music tracks, " << frames << " mono frames\n";
+    return count ? 0 : 1;
+}
+
 int main(int argc, char **argv) try {
-    if (argc != 2 && argc != 3) {
-        std::cerr << "onh_assets GAME_DIRECTORY [NEW_PRIVATE_EXPORT_DIRECTORY]\n";
+    const bool sounds = argc == 4 && std::string(argv[2]) == "--sound";
+    if (argc != 2 && argc != 3 && !sounds) {
+        std::cerr << "onh_assets GAME_DIRECTORY [NEW_PRIVATE_EXPORT_DIRECTORY]\n"
+                     "onh_assets GAME_DIRECTORY --sound NEW_PRIVATE_SOUND_DIRECTORY\n";
         return 64;
     }
     Archive archive;
     archive.load_game(argv[1]);
+    if (sounds) return export_sound(archive, argv[3]);
     Media media;
     std::ofstream movies;
     if (argc == 3) {

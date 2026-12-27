@@ -2,6 +2,7 @@
  * The driver may inspect a frame, advance, inject an input or exit. */
 #include "nh_lab.h"
 #include "presentation.h"
+#include "sound.h"
 #include "win32hle.h"
 #include <inttypes.h>
 #include <stdlib.h>
@@ -20,6 +21,31 @@ static NhPresenter base;
 static unsigned frame, next = 1;
 static uint32_t last_frame, length, last_handle;
 static int64_t clip;
+
+/* Observe the compatibility host's kernel-object table on the guest
+ * thread. Host operations here are serialized by the machine. These
+ * counters do not include the OS process's own file or audio handles. */
+extern uint32_t __real_hle_handle_alloc(int, void *);
+extern int __real_hle_handle_close(uint32_t);
+static uint64_t allocated, released, peak_live, failed_allocations;
+
+uint32_t __wrap_hle_handle_alloc(int type, void *object) {
+    uint32_t h = __real_hle_handle_alloc(type, object);
+    if (h) {
+        ++allocated;
+        uint64_t live = allocated - released;
+        if (live > peak_live) peak_live = live;
+    } else {
+        ++failed_allocations;
+    }
+    return h;
+}
+
+int __wrap_hle_handle_close(uint32_t handle) {
+    int ok = __real_hle_handle_close(handle);
+    if (ok) ++released;
+    return ok;
+}
 
 static void movie(uint32_t handle, int64_t offset, uint32_t index, uint32_t count,
                   int w, int h, const uint8_t *data) {
@@ -71,6 +97,22 @@ static int frame_ready(const uint8_t *px, int pitch, int w, int h,
             printf("VIDEO %u %u %u %u %u %u %u %u %u %s\n",
                    v->presented, v->movies, v->scenes, v->placements, v->errors,
                    v->reused, v->composites, v->kind, v->movie_frame, *v->resource ? v->resource : "-");
+            fflush(stdout);
+        } else if (n == 1 && !strcmp(op, "sound")) {
+            // In this target the player and mixer are both paused here.
+            OnhSoundMeter meter;
+            onh_sound_meter(&meter);
+            printf("SOUND %u %u %u %u\n", meter.tracks, meter.effects, meter.music, meter.movies);
+            for (int i=0; i<2; ++i) {
+                const OnhSoundCounts *c = &meter.channels[i];
+                printf("%s %" PRIu64 " %" PRIu64 " %" PRIu64 " %" PRIu64 " %" PRIu64
+                       " %" PRIu64 " %" PRIu64 "\n", i ? "STREAM" : "BUFFER",
+                       c->supplied, c->matched, c->active, c->missed, c->bad, c->mixed, c->changed);
+            }
+            fflush(stdout);
+        } else if (n == 1 && !strcmp(op, "handles")) {
+            printf("HANDLES %" PRIu64 " %" PRIu64 " %" PRIu64 " %" PRIu64 "\n",
+                   allocated, released, peak_live, failed_allocations);
             fflush(stdout);
         } else if (n == 1 && !strcmp(op, "levels")) {
             unsigned peak;
