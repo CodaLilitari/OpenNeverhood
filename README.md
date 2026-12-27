@@ -10,6 +10,10 @@ The [PCRecomp lab](https://github.com/CodaLilitari/neverhood-pcrecomp-lab) build
 
 ## First run on Windows
 
+**[Download Windows x64 Preview 1](https://github.com/CodaLilitari/OpenNeverhood/releases/download/v0.1.0-preview.1/OpenNeverhood-win64.zip)** · 69.8 MiB · [Release notes](https://github.com/CodaLilitari/OpenNeverhood/releases/tag/v0.1.0-preview.1) · [SHA-256](https://github.com/CodaLilitari/OpenNeverhood/releases/download/v0.1.0-preview.1/OpenNeverhood-win64.zip.sha256)
+
+The kit is unsigned. Use Windows 10 or 11 x64 with .NET Framework 4.8 and allow 1.1 GiB free after extraction. The optional HD downloads and disk requirements are listed in [Windows setup](docs/windows.md#build-only-the-hd-packs-you-want).
+
 [![The OpenNeverhood disc workshop with a drop zone for the original game](docs/screenshots/setup.png)](docs/windows.md)
 
 Extract the **Windows kit** to a writable folder and open `OpenNeverhood.exe`. Drop a BIN, CUE, ISO or ZIP on the disc reader, or select a mounted CD or complete game folder. **Set up and play** verifies all eight files, builds your player offline and tests the opening before activating it. [Windows setup, updates and saves](docs/windows.md) · [Make the kit from source](docs/windows.md#building-the-zip)

@@ -6,6 +6,8 @@ The Windows kit is a ZIP containing the launcher, a bundled compiler, Python, th
 
 ## Play from your own copy
 
+[Download the Windows x64 ZIP](https://github.com/CodaLilitari/OpenNeverhood/releases/download/v0.1.0-preview.1/OpenNeverhood-win64.zip) from [Preview 1](https://github.com/CodaLilitari/OpenNeverhood/releases/tag/v0.1.0-preview.1). You can check its [SHA-256](https://github.com/CodaLilitari/OpenNeverhood/releases/download/v0.1.0-preview.1/OpenNeverhood-win64.zip.sha256) in PowerShell with `Get-FileHash .\OpenNeverhood-win64.zip -Algorithm SHA256`.
+
 1. Extract the whole kit to a short, writable folder such as `D:\Games\Neverhood`. Keep `OpenNeverhood.exe`, `Read me.txt` and the `app` folder together. Leave about 1.1 GiB free after extracting. Keep the kit and its data outside version control.
 2. Open **OpenNeverhood.exe**. Drop your image on the outlined disc, browse, paste its path, or choose a folder.
 3. Select **Set up and play**. This step is offline. It checks all eight files, translates the program, compiles the player on your PC and tests its opening screen in a separate profile. Setup switches to the new player after that test passes.

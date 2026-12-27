@@ -30,6 +30,8 @@ A fresh extraction in a path containing spaces, an ampersand and a Greek letter 
 
 The player it built reached the first room, saved in Original and reloaded in HD in three processes with the ordinary clock and dummy SDL devices. Loading kept the save byte-for-byte intact. At presentation 575, a sound-only test using four restored tracks kept the full 640 × 480 image identical to Original. The artwork-only test rendered a 1280 × 960 room without using HD movies. The movie-only test used the HD opening clip without drawing any HD room layers.
 
+After all three packs were installed, **Verify files** checked the original files, player and all three pack fingerprints. The installed player also started with restored movies and sound after the temporary GPU environment and sound model cache were removed.
+
 The full local packs were built in stages. Portable tests included a fresh export of the artwork and sound inventories, selected neural renders, a complete short movie with audio, and a four-track sound pack. These tests do not establish a fresh end-to-end render of all three packs from a single launcher invocation.
 
 The output checks compare the sound and film timelines with the originals. Neural inference can vary by processor, driver and math library. Each installed pack records its own fingerprint after verification. **Verify files** checks against that build, so a working installation needs no model or network to recheck its files.
@@ -55,6 +57,12 @@ The route contains 5,492 input events, 251,358 presentations and 150 source-imag
 The same 113,968-byte profile fed both choices. The two branches matched up to the decision, played distinct movies and reached Options again. The first seven launches and both branches cover one route through the puzzles. They do not exercise every state. The input traces, saves, game data and images stay outside this repository. The [campaign runner](playtesting.md#replay-a-route-across-processes) accepts a private route recorded with the same tools.
 
 The [Walkthrough King](https://www.walkthroughking.com/text/neverhood.aspx) and [GameBoomers](https://gameboomers.com/wtcheats/pcNn/neverhood_walkthrough.htm) guides helped plan the route. All results above come from local play and replay.
+
+### HD replay
+
+With all three packs enabled, the Windows session player matched all 150 original images and reached both endings. The presenter reported 79,855 movie presentations (including 10,465 with artwork over the movie), 170,325 artwork-only presentations and zero errors. The sound trace identified 230 effect or voice IDs, 32 music IDs and 68 film soundtracks. Neither the buffer nor the streaming mixer reported a missed match. The [separate pack checks](#owner-local-audio-checks) cover recordings the route did not use.
+
+To test the cursor, two replays captured the same 150 checkpoints before and after enabling the HD pointer. For each capture, the test read the active 32 × 32 tile from the original sheet and mapped its opaque pixels to the HD image. The 100 pairs with visible changes differed only within that mask. The other 50 pairs were identical. This comparison uses the scene before the final resize.
 
 ### Continuous play
 
@@ -111,7 +119,7 @@ The quick run reads every AVI packet table and decodes first, middle and last fr
 | Large AVI | The first continuation in `1088081D` starts at zero-based frame 3,154 of 3,350. Both adjacent packets decoded. |
 | Placement index | 83,166 horizontal and 1,285 vertical markers compared to the source indices and coverage |
 | Player textures | 6,840 indexed PNGs decoded, 1,056 indexed live textures checked for expected length |
-| Optional variants | 20 PNGs decoded and observed in the room, options and load traces |
+| Optional variants | 238 PNGs checked across 54 room palettes. The nine-launch replay used 226 variants in 53 rooms. |
 | Offline graphics | 7,111 fixed-colour and 1,081 live-palette files passed output digest, mask and sampling checks |
 
 The player can use only the subset with placement markers. Model coverage, file validity and actual presentation are separate measurements. Optional colour variants supplement the 8,192 files.
